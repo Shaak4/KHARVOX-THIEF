@@ -13,6 +13,8 @@ git apply --check --ignore-space-change lost-legacy-launcher-1.3.patch
 git apply --ignore-space-change lost-legacy-launcher-1.3.patch
 ```
 
-Define `THIEF_LOST_LEGACY_EDITION` when compiling the C# launcher to give it the **Start The Lost Legacy** button and launch `tll.exe` directly. Use the rebuilt layer with the matching base proxy and manifest. When repackaging the launcher locally, replace the `pimax-cinema/PimaxCinemaXR.dll` payload entry and update its recorded size and SHA-256. The public tree contains the source changes. The matching runtime payload is obtained separately.
+Compile the C# launcher with `/define:THIEF_COLLECTION_EDITION,THIEF_SIDE_HOLSTER_EDITION,THIEF_ARMED_LEDGE_EDITION` for the unified build. It exposes two campaign buttons, the cross-body weapon gestures and the experimental armed ledge mode. Gesture climbing and ledge shooting are enabled by the existing Full VR gesture checkbox. The ledge reload exception also works in Full VR with gesture climbing disabled.
+
+Use the rebuilt layer with the matching base proxy and manifest. When repackaging the launcher locally, replace the `pimax-cinema/PimaxCinemaXR.dll` payload entry and update its recorded size and SHA-256. The public tree contains the source changes. The matching runtime payload is obtained separately.
 
 For upstream integration, start with the gesture recognizers in the headers. Connect them to upstream’s native input and camera functions on the target branch. The separate stick-layout patch changes the mapper, launcher labels and regression assertions without depending on the OpenXR layer. The base commit used to prepare that patch is in `patches/tested-base.txt`. Before proposing it, rebase or apply it to the current upstream branch and run the upstream input checks.

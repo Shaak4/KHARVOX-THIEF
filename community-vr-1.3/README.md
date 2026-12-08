@@ -2,6 +2,8 @@
 
 Community modifications for **Uncharted 4: A Thief’s End** and an experimental port for **Uncharted: The Lost Legacy** in *Uncharted: Legacy of Thieves Collection*. Requires a legally obtained PC copy of the game and a compatible KHARVOX THIEF 1.3 installation.
 
+The unified launcher can start either campaign. The current patch adds cross-body sidearm handling, long-gun handling behind the shoulder, eligible fast switches, one-handed ledge shooting and automatic sidearm reload while hanging. [Complete control guide in Spanish](docs/controles-vr.md)
+
 **Original project and credit.** KHARVOX THIEF was created by Cactus and published by CactusVRStudios. Thanks to Cactus and the upstream contributors for the VR mod and for inviting community testing. This is a community contribution. Official upstream releases and integration decisions remain with the maintainers. [Original KHARVOX THIEF repository](https://github.com/CactusVRStudios/KHARVOX-THIEF)
 
 ## What changed
@@ -14,6 +16,8 @@ Community modifications for **Uncharted 4: A Thief’s End** and an experimental
 - Cinema support includes stereo submission on Pimax, feathered edges and menu pointer size compensation. The local test build also exercised earlier full-body and Frame Generation recovery changes. Their complete 1.3 integration depends on the matching base release.
 
 - Backports Cactus's [v1.4 attic toy-pistol fix](https://github.com/CactusVRStudios/KHARVOX-THIEF/releases/tag/v1.4). The toy pistol uses the game's native reload and cocking behavior.
+- Ledge shooting preserves the support hand’s native grip, follows the weapon hand, and uses the rendered muzzle for the projectile ray when available. It retains the original aim trigger and corrects handedness when a sidearm is drawn again.
+- The sidearm gesture is across the torso, with no added holster model. The long-gun gesture is behind the weapon-side shoulder. Weapons and the rifle strap are hidden during the holstering animation.
 
 The final play configuration uses the game’s own dive and duel buttons. Experimental free-arm climbing and shadow comparisons were separate tests. The shadow flicker remains unresolved.
 
@@ -30,7 +34,7 @@ The final play configuration uses the game’s own dive and duel buttons. Experi
 - [Corrections and extras in Spanish](docs/Uncharted-VR-1.3-Correcciones-y-Extras.png)
 - [Source and build notes](BUILD.md)
 - [Independent stick-layout patch](patches/keep-standard-left-handed-sticks.patch)
-- [The Lost Legacy launcher source patch](patches/lost-legacy-launcher-1.3.patch)
+- [Unified launcher source patch](patches/lost-legacy-launcher-1.3.patch)
 
 The local final launcher passed package, profile and game-version verification. The game and headset were not launched during that verification. Headset behavior varies by scene and runtime.
 

@@ -11,6 +11,7 @@
 #include <vector>
 #include "cinema-edge.hpp"
 #include "manual_climb_bridge.hpp"
+#include "holster_bridge.hpp"
 
 namespace {
 constexpr char layerName[] = "XR_APILAYER_LOCAL_pimax_cinema";
@@ -37,7 +38,6 @@ struct CinemaHistory {
     bool shouldRender{};
 };
 std::unordered_map<XrSession,CinemaHistory> cinemaHistory;
-
 template<class T>
 T resolve(const Instance& instance, XrInstance handle, const char* name) {
     PFN_xrVoidFunction function{};
@@ -418,7 +418,7 @@ XrResult XRAPI_CALL createInstance(const XrInstanceCreateInfo* info,const XrApiL
         std::lock_guard guard(lock);
         instances.emplace(*handle,instance);
     }
-    manual_climb_bridge::install(trace,deliberateJump,instance.pimax);
+    manual_climb_bridge::install(trace,deliberateJump,instance.pimax,holster_bridge::install);
     if (instance.pimax) trace("Pimax cinema compatibility: OpenXR layer active.\n");
     return result;
 }

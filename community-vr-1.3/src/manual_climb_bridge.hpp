@@ -9,6 +9,7 @@
 #include "physical_swimming.hpp"
 #include "physical_rope_pull.hpp"
 #include "sun_shadow_stabilizer.hpp"
+#include "game_binary.hpp"
 #ifdef THIEF_MANUAL_CLIMB_FREE_ARMS
 #include "manual_climb_pull.hpp"
 #endif
@@ -157,10 +158,6 @@ bool atticToyGun(uintptr_t weapon){
 bool retainOriginalReload() noexcept {return false;}
 void retainOriginalCocking() noexcept {}
 
-void bypassToyReloadBlock(safetyhook::Context64& context){
-    if(atticToyGun(context.rcx))
-        context.rip=reinterpret_cast<uintptr_t>(retainOriginalReload);
-}
 void bypassToyManualReload(safetyhook::Context64& context){
     if(context.rcx&&atticToyGun(readActiveWeapon(reinterpret_cast<const std::byte*>(context.rcx))))
         context.rip=reinterpret_cast<uintptr_t>(retainOriginalReload);
@@ -294,6 +291,339 @@ bool isEdge(const std::byte* player) {
     return get<uint8_t>(player,0x90)==1 &&
         std::memcmp(player+0xd4,".?AVEdge@Player@@",sizeof(".?AVEdge@Player@@"))==0;
 }
+bool armedLedgeEnabled{};
+safetyhook::InlineHook armedLedgeShotHook;
+safetyhook::InlineHook armedLedgeAutoAimHook;
+bool (*readLedgeRenderedMuzzle)(uintptr_t,WorldPose*){};
+struct ArmedLedgeRay {uintptr_t weapon{};Vector forward{},wrist{},aimOrigin{};uint64_t at{};};
+std::mutex armedLedgeRayMutex;
+ArmedLedgeRay armedLedgeRay;
+struct ArmedLedgeProjectile {uintptr_t weapon{},originSlot{};Vector origin{},forward{};uint64_t at{};};
+thread_local ArmedLedgeProjectile armedLedgeProjectile;
+struct ArmedLedgeHandRequest {
+    uintptr_t controller{},weapon{},actor{},handle{};
+    uint32_t generation{};
+    uint64_t at{};
+    bool fireFromHang{};
+};
+std::mutex ledgeHandMutex;
+ArmedLedgeHandRequest ledgeHandRequest;
+std::array<safetyhook::InlineHook,8> ledgeSideHooks;
+safetyhook::InlineHook ledgeAttachmentHook;
+safetyhook::InlineHook ledgeFireQueueHook;
+safetyhook::InlineHook ledgeControllerUpdateHook;
+void (*queueLedgeShot)(uintptr_t){};
+void (*setLedgeWeaponHand)(uintptr_t,unsigned){};
+void (*setLedgeWeaponLocator)(uintptr_t,uint32_t){};
+unsigned armedLedgeHand(){
+    wchar_t value[12]{};
+    const auto length=GetEnvironmentVariableW(L"THIEF_LEFT_HAND_MODE",value,12);
+    return length&&length<12&&_wcsicmp(value,L"off")?0u:1u;
+}
+bool ledgeAimContext(const std::byte* player){
+    return player&&get<uint8_t>(player,0x90)==1&&(isEdge(player)||
+        !std::memcmp(player+0xd4,".?AVEdgeAimNew@Player@@",sizeof(".?AVEdgeAimNew@Player@@"))||
+        !std::memcmp(player+0xd4,".?AVPeekOver@Player@@",sizeof(".?AVPeekOver@Player@@")));
+}
+struct LedgeReloadOwner {uintptr_t weapon{},actorHandle{},actor{};uint32_t generation{};uint64_t at{};};
+std::mutex ledgeReloadMutex;
+LedgeReloadOwner ledgeReloadOwner;
+
+void observeLedgeReload(const std::byte* player,bool gameplay){
+    LedgeReloadOwner next{};
+    if(gameplay&&ledgeAimContext(player)){
+        const auto control=get<uintptr_t>(player,0x10);
+        const auto actor=get<uintptr_t>(player,0);
+        const auto handle=get<uintptr_t>(player,0x68);
+        const auto generation=get<uint32_t>(player,0x70);
+        uintptr_t owner{},item{},weapon{};
+        uint32_t itemGeneration{},liveGeneration{};
+        if(actor&&handle&&generation&&control&&readNative(control+0x108,owner)&&owner==actor&&
+           readNative(control+0x148,item)&&item&&readNative(control+0x150,itemGeneration)&&itemGeneration&&
+           readNative(item+8,weapon)&&weapon&&readNative(weapon+0xbc,liveGeneration)&&liveGeneration==itemGeneration)
+            next={weapon,handle,actor,generation,GetTickCount64()};
+    }
+    std::lock_guard guard(ledgeReloadMutex);
+    ledgeReloadOwner=next;
+}
+
+void allowContextualNativeReload(safetyhook::Context64& context){
+    if(!lostLegacyProcess&&atticToyGun(context.rcx)){
+        context.rip=reinterpret_cast<uintptr_t>(retainOriginalReload);
+        return;
+    }
+    LedgeReloadOwner reload;
+    {
+        std::lock_guard guard(ledgeReloadMutex);
+        reload=ledgeReloadOwner;
+    }
+    const auto now=GetTickCount64();
+    uintptr_t actor{},owner{};
+    uint32_t generation{};
+    if(reload.weapon!=context.rcx||!reload.at||now<reload.at||now-reload.at>150||
+       !readNative(reload.actorHandle+8,actor)||actor!=reload.actor||
+       !readNative(actor+0xbc,generation)||generation!=reload.generation||
+       !readNative(reload.weapon+(lostLegacyProcess?0x4e0:0x4c0),owner)||owner!=reload.actorHandle)return;
+    context.rip=reinterpret_cast<uintptr_t>(retainOriginalReload);
+}
+bool armedLedge(const std::byte* player){
+    if(!armedLedgeEnabled||!ledgeAimContext(player))return false;
+    const auto actor=get<uintptr_t>(player,0);
+    const auto control=get<uintptr_t>(player,0x10);
+    const auto image=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    uintptr_t type{},owner{};
+    unsigned mode{},side{};
+    return actor&&control&&readNative(control,type)&&type==image+(lostLegacyProcess?0x2a47f90:0x28fa708)&&
+        readNative(control+0x108,owner)&&owner==actor&&readNative(control+0x134,mode)&&mode>=2&&mode<=4&&
+        readNative(control+(lostLegacyProcess?0x444:0x384),side)&&side==armedLedgeHand()&&
+        reinterpret_cast<int(*)(const std::byte*)>(nativeBase+0x14b5d0)(player)==0;
+}
+
+ArmedLedgeHandRequest liveLedgeHand(){
+    ArmedLedgeHandRequest request;
+    {
+        std::lock_guard guard(ledgeHandMutex);
+        request=ledgeHandRequest;
+    }
+    const auto now=GetTickCount64();
+    uintptr_t actor{},owner{};
+    uint32_t generation{};
+    if(!request.at||now<request.at||now-request.at>110||
+       !readNative(request.handle+8,actor)||actor!=request.actor||
+       !readNative(actor+0xbc,generation)||generation!=request.generation||
+       !readNative(request.controller+0x108,owner)||owner!=actor)return {};
+    return request;
+}
+
+void repairLedgeWeaponHand(const ArmedLedgeHandRequest& request){
+    if(!setLedgeWeaponHand||!request.weapon)return;
+    uintptr_t weaponHandle{},weapon{},owner{},animationController{},activeHandle{};
+    uint32_t generation{},liveGeneration{};
+    unsigned mode{},side{};
+    if(!readNative(request.controller+0x134,mode)||(mode!=2&&mode!=4)||
+       !readNative(request.controller+(lostLegacyProcess?0x444:0x384),side)||side>1||
+       !readNative(request.controller+0x148,weaponHandle)||!weaponHandle||
+       !readNative(request.controller+0x150,generation)||!generation||
+       !readNative(weaponHandle+8,weapon)||weapon!=request.weapon||
+       !readNative(weapon+0xbc,liveGeneration)||liveGeneration!=generation||
+       !readNative(weapon+(lostLegacyProcess?0x4e0:0x4c0),owner)||owner!=request.handle||
+       !readNative(request.actor+(lostLegacyProcess?0x1df0:0x1b90),animationController)||!animationController||
+       !readNative(animationController+0x30,activeHandle)||activeHandle!=weaponHandle)return;
+    const unsigned desired=armedLedgeHand();
+    if(side!=desired){
+        setLedgeWeaponHand(request.controller,desired);
+        static std::atomic<unsigned> samples{};
+        if(samples.fetch_add(1,std::memory_order_relaxed)<12)
+            trace("Armed ledge: re-equipped sidearm returned to the configured weapon hand.\n");
+    }
+    if(!setLedgeWeaponLocator)return;
+    const auto desiredLocator=desired?0x61a48e01u:0xe446a2ceu;
+    const auto opposite=desired?0xe446a2ceu:0x61a48e01u;
+    uintptr_t locators{},entries{};
+    unsigned count{},hash{};
+    uint8_t locator{};
+    if(readNative(request.actor+0x1e0,locators)&&locators&&readNative(locators+8,entries)&&entries&&
+       readNative(locators+4,count)&&count<=1024&&
+       readNative(weapon+(lostLegacyProcess?0x688:0x678),locator)&&locator<count&&
+       readNative(entries+size_t(locator)*48+32,hash)&&hash==opposite)
+        setLedgeWeaponLocator(weapon,desiredLocator);
+}
+
+void updateLedgeWeaponHand(safetyhook::Context& context){
+    const auto request=liveLedgeHand();
+    if(request.controller&&context.rcx==request.controller)repairLedgeWeaponHand(request);
+    ledgeControllerUpdateHook.call<void>(&context);
+}
+
+void queueArmedLedgeFire(safetyhook::Context& context){
+    ledgeFireQueueHook.call<void>(&context);
+    const auto request=liveLedgeHand();
+    if(!request.weapon)return;
+    uintptr_t fire{},type{},owner{};
+    const auto image=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    if(!readNative(request.actor+(lostLegacyProcess?0x1d98:0x1b38),fire)||!fire||fire!=context.rdi||
+       !readNative(fire,type)||type!=image+(lostLegacyProcess?0x2a23568:0x28d5e68)||
+       !readNative(fire+0x108,owner)||owner!=request.actor)return;
+    repairLedgeWeaponHand(request);
+    if(!request.fireFromHang||!queueLedgeShot)return;
+    uint8_t accepted{};
+    int queued{};
+    uint64_t ticket{};
+    if(!readNative(fire+0x1b8,accepted)||!accepted||!readNative(fire+0x1e0,queued)||
+       queued<0||queued>1||!readNative(fire+0x150,ticket)||!ticket)return;
+    static std::mutex ticketMutex;
+    static ArmedLedgeHandRequest previous;
+    static uint64_t previousTicket{};
+    {
+        std::lock_guard guard(ticketMutex);
+        if(previous.handle==request.handle&&previous.generation==request.generation&&
+           previous.weapon==request.weapon&&previousTicket==ticket)return;
+        previous=request;previousTicket=ticket;
+    }
+    if(!queued)queueLedgeShot(fire);
+}
+
+bool suppressArmedLedgeAutoAim(uintptr_t controller,void* point,void* target){
+    const auto request=liveLedgeHand();
+    uintptr_t aim{},owner{};
+    if(request.actor&&target&&readNative(request.actor+(lostLegacyProcess?0x1d90:0x1b30),aim)&&
+       aim==controller&&readNative(controller+0x108,owner)&&owner==request.actor){
+        const std::array<std::byte,16> empty{};
+        SIZE_T written{};
+        if(WriteProcessMemory(GetCurrentProcess(),target,empty.data(),empty.size(),&written)&&written==empty.size()){
+            static std::atomic<unsigned> samples{};
+            if(samples.fetch_add(1,std::memory_order_relaxed)<6)
+                trace("Armed ledge: native target assistance suppressed for the owned aim controller.\n");
+            return false;
+        }
+    }
+    return armedLedgeAutoAimHook.call<bool>(controller,point,target);
+}
+
+template<unsigned i> void selectArmedLedgeSide(safetyhook::Context& context){
+    ledgeSideHooks[i].call<void>(&context);
+    if(context.rdx<=1&&context.rcx==liveLedgeHand().controller)
+        context.rdx=armedLedgeHand();
+}
+
+void selectArmedLedgeAttachment(safetyhook::Context& context){
+    ledgeAttachmentHook.call<void>(&context);
+    const auto locator=uint32_t(context.rdx);
+    if(locator!=0x61a48e01u&&locator!=0xe446a2ceu)return;
+    const auto request=liveLedgeHand();
+    uintptr_t owner{};
+    if(request.weapon&&request.weapon==context.rcx&&
+       readNative(context.rcx+(lostLegacyProcess?0x4e0:0x4c0),owner)&&owner==request.handle)
+        context.rdx=armedLedgeHand()?0x61a48e01u:0xe446a2ceu;
+}
+
+bool armedLedgeTracking(TrackingBuffer& sample){
+    if(readTracking(&sample)!=&sample||get<uint8_t>(sample.bytes,0x118)!=1||
+       get<uint8_t>(sample.bytes+armedLedgeHand()*0x78,0x58)!=1)return false;
+    const auto tick=get<uint64_t>(sample.bytes,0xf8),now=GetTickCount64();
+    return tick&&now>=tick&&now-tick<=100;
+}
+Vector aimForward(const WorldPose& aim){
+    const auto& q=aim.rotation;
+    return {2.f*(q[0]*q[2]+q[3]*q[1]),2.f*(q[1]*q[2]-q[3]*q[0]),1.f-2.f*(q[0]*q[0]+q[1]*q[1])};
+}
+
+void steerArmedLedgeShot(safetyhook::Context& context){
+    armedLedgeShotHook.call<void>(&context);
+    armedLedgeProjectile={};
+    if(!context.rdi||!context.rsi)return;
+    ArmedLedgeRay ray;
+    {
+        std::lock_guard guard(armedLedgeRayMutex);
+        ray=armedLedgeRay;
+    }
+    const auto now=GetTickCount64();
+    if(ray.weapon!=context.rsi||now<ray.at||now-ray.at>85)return;
+    auto axis=ray.forward;
+    Vector origin{};
+    if(!readNative(context.r14,origin))return;
+    const auto distance=[](Vector a,Vector b){return std::hypot(a.x-b.x,a.y-b.y,a.z-b.z);};
+    if(!std::isfinite(distance(origin,ray.aimOrigin))||distance(origin,ray.aimOrigin)>1.1f)return;
+    auto emittedOrigin=ray.aimOrigin;
+    bool barrel=false;
+    WorldPose visible{{0,0,0,1},ray.wrist};
+    if(readLedgeRenderedMuzzle&&readLedgeRenderedMuzzle(ray.weapon,&visible)&&
+       distance(visible.position,ray.wrist)<.65f){
+        const auto candidate=aimForward(visible);
+        const auto length=std::hypot(candidate.x,candidate.y,candidate.z);
+        if(std::isfinite(length)&&length>.95f&&length<1.05f){
+            axis={candidate.x/length,candidate.y/length,candidate.z/length};
+            emittedOrigin=visible.position;
+            barrel=true;
+        }
+    }
+    if(!barrel&&!lostLegacyProcess){
+        // Same muzzle cache as normal ground shots. A stale attachment
+        // carried by the ledge animation must still agree with the live wrist.
+        WorldPose muzzle{};
+        if(readNative(ray.weapon+0x930,muzzle.position)&&
+           readNative(ray.weapon+0x940,muzzle.rotation)&&
+           distance(muzzle.position,ray.wrist)<.55f){
+            const auto candidate=aimForward(muzzle);
+            const auto length=std::hypot(candidate.x,candidate.y,candidate.z);
+            const float agreement=candidate.x*axis.x+candidate.y*axis.y+candidate.z*axis.z;
+            if(std::isfinite(length)&&length>.95f&&length<1.05f&&agreement>.85f){
+                axis={candidate.x/length,candidate.y/length,candidate.z/length};
+                emittedOrigin=muzzle.position;
+                barrel=true;
+            }
+        }
+    }
+    if(!std::isfinite(origin.x)||!std::isfinite(origin.y)||!std::isfinite(origin.z))return;
+    const Vector point{emittedOrigin.x+axis.x*200.f,emittedOrigin.y+axis.y*200.f,emittedOrigin.z+axis.z*200.f};
+    const float direction[4]{axis.x,axis.y,axis.z,0};
+    std::memcpy(reinterpret_cast<void*>(context.rdi),&point,sizeof(point));
+    std::memcpy(reinterpret_cast<void*>(context.rdi+0x10),direction,sizeof(direction));
+    armedLedgeProjectile={ray.weapon,context.r14,emittedOrigin,axis,now};
+    static std::atomic<unsigned> samples{};
+    if(samples.fetch_add(1,std::memory_order_relaxed)<6)
+        trace(barrel?"Armed ledge: weapon muzzle supplied projectile point and direction.\n":
+            "Armed ledge: tracked aim supplied projectile point and direction.\n");
+}
+
+void finishArmedLedgeShot(safetyhook::Context64& context){
+    const auto shot=armedLedgeProjectile;
+    armedLedgeProjectile={};
+    const auto now=GetTickCount64();
+    if(!shot.weapon||shot.weapon!=context.rsi||shot.originSlot!=context.r14||now<shot.at||now-shot.at>20)return;
+    // Both executables put the post-spread direction in this stack slot.
+    // Correct the final ray before the native projectile builder consumes it.
+    const float direction[4]{shot.forward.x,shot.forward.y,shot.forward.z,0};
+    std::memcpy(reinterpret_cast<void*>(context.rsp+0x50),direction,sizeof(direction));
+    std::memcpy(context.xmm6.f32,direction,sizeof(direction));
+    std::memcpy(reinterpret_cast<void*>(shot.originSlot),&shot.origin,sizeof(shot.origin));
+    static std::atomic<unsigned> samples{};
+    if(samples.fetch_add(1,std::memory_order_relaxed)<6)
+        trace("Armed ledge: final projectile origin and direction aligned after native spread.\n");
+}
+
+void allowArmedLedgeArm(safetyhook::Context& context){
+    if(armedLedge(reinterpret_cast<const std::byte*>(context.rbp)+0x5c0))
+        context.rip=nativeBase+armTrackedPass;
+}
+void publishClimbArmTargets(safetyhook::Context& context,const WorldPose (&targets)[2],
+    const WorldPose& head,const bool (&tracked)[2]){
+    auto* frame=reinterpret_cast<std::byte*>(context.rbp);
+    static_assert(sizeof(targets)==0x38&&sizeof(head)==0x1c);
+    std::memcpy(frame+0x198,targets,sizeof(targets));
+    std::memcpy(frame+0x178,&head,sizeof(head));
+    std::memcpy(frame-0x7c,tracked,sizeof(tracked));
+    context.rax=(context.rax&~uintptr_t(0xff))|1;
+}
+
+void writeArmedLedgeTarget(safetyhook::Context& context){
+    auto* frame=reinterpret_cast<std::byte*>(context.rbp);
+    if(!armedLedge(frame+0x5c0))return;
+    TrackingBuffer tracking;
+    if(!armedLedgeTracking(tracking)||enterRig(rigLock)!=0)return;
+    WorldPose targets[2]{},head{{0,0,0,1},{}};
+    bool tracked[2]{};
+    const auto hand=armedLedgeHand();
+    if(isRigFresh()){
+        head.position=get<Vector>(reinterpret_cast<const std::byte*>(nativeBase),cameraPosition);
+        tracked[hand]=convertGrip(tracking.bytes+hand*0x78,false,&targets[hand]);
+        WorldPose aim{};
+        if(tracked[hand]&&convertGrip(tracking.bytes+hand*0x78,true,&aim)){
+            std::memcpy(targets[hand].rotation,aim.rotation,sizeof(aim.rotation));
+            const auto weapon=readActiveWeapon?readActiveWeapon(frame+0x5c0):0;
+            auto direction=aimForward(aim);
+            const auto length=std::hypot(direction.x,direction.y,direction.z);
+            if(weapon&&std::isfinite(length)&&length>.95f&&length<1.05f){
+                std::lock_guard guard(armedLedgeRayMutex);
+                armedLedgeRay={weapon,{direction.x/length,direction.y/length,direction.z/length},
+                    targets[hand].position,aim.position,GetTickCount64()};
+            }
+        }
+    }
+    leaveRig(rigLock);
+    if(!tracked[hand])return;
+    publishClimbArmTargets(context,targets,head,tracked);
+}
 bool armOwner(const std::byte* player,const ArmAnchors& anchors,uint64_t now) {
     return isEdge(player)&&anchors.owner&&anchors.owner==get<uintptr_t>(player,0x68)&&
         anchors.generation==get<uint32_t>(player,0x70)&&now>=anchors.tick&&now-anchors.tick<=100;
@@ -336,11 +666,7 @@ void writeClimbArmTargets(safetyhook::Context& context) {
     }
     leaveRig(rigLock);
     if(!tracked[0]&&!tracked[1])return;
-    static_assert(sizeof(targets)==0x38&&sizeof(head)==0x1c);
-    std::memcpy(frame+0x198,targets,sizeof(targets));
-    std::memcpy(frame+0x178,&head,sizeof(head));
-    std::memcpy(frame-0x7c,tracked,sizeof(tracked));
-    context.rax=(context.rax&~uintptr_t(0xff))|1;
+    publishClimbArmTargets(context,targets,head,tracked);
 }
 
 void applyGroundArmJump(const std::byte* player,XINPUT_GAMEPAD* pad,bool gameplay) {
@@ -682,7 +1008,49 @@ bool applyPhysicalBarSwing(const std::byte* player,XINPUT_GAMEPAD& pad,bool know
     return knownBar||swing.ready;
 }
 
+bool applyArmedLedgeControls(const std::byte* player,XINPUT_GAMEPAD* pad,bool gameplay){
+    if(!gameplay||!pad||!armedLedgeEnabled||!ledgeAimContext(player))return false;
+    TrackingBuffer input;
+    if(!armedLedgeTracking(input))return false;
+    const auto hand=armedLedgeHand();
+    const auto* weaponHand=input.bytes+hand*0x78;
+    const auto* support=input.bytes+(1-hand)*0x78;
+    const float aim=get<float>(support,0x4c);
+    const float trigger=get<float>(weaponHand,0x4c);
+    const bool directAim=pad->bLeftTrigger>102||
+        (get<uint8_t>(support,0x58)==1&&std::isfinite(aim)&&aim>.40f);
+    const bool equipped=armedLedge(player);
+    const bool fireFromHang=isEdge(player)&&std::isfinite(trigger)&&trigger>.25f;
+    if(!directAim&&!fireFromHang){
+        if(equipped)pad->bRightTrigger=0;
+        return equipped;
+    }
+    if(!equipped&&reinterpret_cast<int(*)(const std::byte*,int,bool)>(nativeBase+0x14b870)(player,0,false)!=0)
+        return false;
+    const auto controller=get<uintptr_t>(player,0x10);
+    uintptr_t weaponHandle{},weapon{};
+    uint32_t itemGeneration{},liveGeneration{};
+    if(readNative(controller+0x148,weaponHandle)&&weaponHandle&&
+       readNative(controller+0x150,itemGeneration)&&itemGeneration&&
+       readNative(weaponHandle+8,weapon)&&weapon&&readNative(weapon+0xbc,liveGeneration)&&
+       liveGeneration==itemGeneration){
+        std::lock_guard guard(ledgeHandMutex);
+        ledgeHandRequest={controller,weapon,get<uintptr_t>(player,0),get<uintptr_t>(player,0x68),
+            get<uint32_t>(player,0x70),GetTickCount64(),fireFromHang};
+    }
+    if(directAim)pad->bLeftTrigger=255;
+    if(equipped||((fireFromHang||!isEdge(player))&&liveLedgeHand().weapon)){
+        if(std::isfinite(trigger))pad->bRightTrigger=static_cast<BYTE>(std::clamp(trigger,0.f,1.f)*255.f);
+    }
+    return true;
+}
+
 void applyMappedPad(const std::byte* player,XINPUT_GAMEPAD* pad,bool gameplay,bool tracked) {
+    observeLedgeReload(player,gameplay);
+    if(applyArmedLedgeControls(player,pad,gameplay)){
+        gesture.clear();
+        return;
+    }
     const bool nativeBar=pad&&(!lostLegacyProcess||gameplay)&&nativeBarInput(player);
     const bool eligibleBarStart=gameplay&&pad&&isEdge(player);
     const bool physicalBar=(nativeBar||eligibleBarStart)&&applyPhysicalBarSwing(player,*pad,nativeBar);
@@ -1185,7 +1553,8 @@ void boundAnimatedHeadCamera(safetyhook::Context64& context){
     }
 }
 
-inline void install(void (*output)(const char*),bool deliberateJump,bool pimax) {
+inline void install(void (*output)(const char*),bool deliberateJump,bool pimax,
+    void (*installHolster)(uintptr_t,void (*)(const char*))=nullptr) {
     static bool attempted{};
     if (attempted) return;
     attempted=true;
@@ -1209,28 +1578,57 @@ inline void install(void (*output)(const char*),bool deliberateJump,bool pimax) 
     const auto matches=[base](uintptr_t rva,const unsigned char* bytes,size_t size){
         return !std::memcmp(reinterpret_cast<void*>(base+rva),bytes,size);
     };
+    // Validate the shared inventory entry before the holster installs its
+    // inline detour there. Both features can call the resulting entry.
+    constexpr unsigned char armedInventorySignature[]{0x48,0x89,0x5c,0x24,0x10,0x55,0x56,0x57,0x41,0x54};
+    const bool armedInventoryValid=matches(0x14b870,armedInventorySignature,sizeof(armedInventorySignature));
+    if(installHolster)installHolster(base,output);
     // CactusVRStudios v1.4 (fbea168): the attic script owns toy-gun darts.
     // Forward native reload and exclude only that U4 weapon from VR reload
     // and cocking. These signatures are specific to the packaged 1.3 build.
     constexpr unsigned char weaponSampleSignature[]{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xec,0x20};
+    if(matches(activeWeaponSample,weaponSampleSignature,sizeof(weaponSampleSignature)))
+        readActiveWeapon=reinterpret_cast<ActiveWeaponSample>(base+activeWeaponSample);
     constexpr unsigned char reloadBlockSignature[]{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x48,0x89,0x7c,0x24,0x18,0x55};
     constexpr unsigned char manualWeaponSignature[]{0x48,0x8b,0xc4,0x48,0x89,0x58,0x10,0x48,0x89,0x70,0x18,0x48,0x89,0x78,0x20,0x55};
-    if(!lostLegacyProcess&&matches(activeWeaponSample,weaponSampleSignature,sizeof(weaponSampleSignature))&&
-       matches(nativeReloadBlock,reloadBlockSignature,sizeof(reloadBlockSignature))&&
+    const bool reloadBlockMatches=matches(nativeReloadBlock,reloadBlockSignature,sizeof(reloadBlockSignature));
+    static auto block=reloadBlockMatches?safetyhook::create_mid(reinterpret_cast<void*>(base+nativeReloadBlock),
+        allowContextualNativeReload):safetyhook::MidHook{};
+    if(block)output("Ledge reload: automatic native reload allowed for the owned sidearm while hanging.\n");
+    if(!lostLegacyProcess&&readActiveWeapon&&block&&
        matches(nativeManualReload,manualWeaponSignature,sizeof(manualWeaponSignature))&&
        matches(nativeManualCocking,manualWeaponSignature,sizeof(manualWeaponSignature))){
         readActiveWeapon=reinterpret_cast<ActiveWeaponSample>(base+activeWeaponSample);
-        static auto block=safetyhook::create_mid(reinterpret_cast<void*>(base+nativeReloadBlock),bypassToyReloadBlock);
         static auto reload=safetyhook::create_mid(reinterpret_cast<void*>(base+nativeManualReload),bypassToyManualReload);
         static auto cock=safetyhook::create_mid(reinterpret_cast<void*>(base+nativeManualCocking),bypassToyManualCocking);
         if(block&&reload&&cock)output("Attic toy gun: original reload enabled (CactusVRStudios v1.4 backport).\n");
         else{
-            block.reset();reload.reset();cock.reset();
+            reload.reset();cock.reset();
             output("Attic toy gun: reload hook failed.\n");
         }
     }else if(!lostLegacyProcess)output("Attic toy gun: reload signature mismatch.\n");
     wchar_t enabled[2]{};
-    if(GetEnvironmentVariableW(L"THIEF_EXPERIMENTAL_HAND_CLIMB",enabled,2)!=1||enabled[0]!=L'1')return;
+    constexpr unsigned char swimPublishSignature[]{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10};
+    constexpr unsigned char legacyPadCall[]{0x4c,0x8b,0xc6,0x48,0x8d,0x95,0x70,0x06,0x00,0x00,
+        0x48,0x8d,0x8d,0x70,0x04,0x00,0x00,0xe8,0x97,0x10,0x03,0x00};
+    if(GetEnvironmentVariableW(L"THIEF_EXPERIMENTAL_HAND_CLIMB",enabled,2)!=1||enabled[0]!=L'1'){
+        wchar_t firstPerson[2]{};
+        if(!block||GetEnvironmentVariableW(L"THIEF_FIRST_PERSON",firstPerson,2)!=1||firstPerson[0]!=L'1')return;
+        if(lostLegacyProcess){
+            if(matches(0x142953,legacyPadCall,sizeof(legacyPadCall))&&
+               matches(swimButtonPublish,swimPublishSignature,sizeof(swimPublishSignature))){
+                static auto observer=safetyhook::create_mid(reinterpret_cast<void*>(base+swimButtonPublish),+[](safetyhook::Context64& c){
+                    observeLedgeReload(reinterpret_cast<const std::byte*>(c.rcx),(c.r9&0xff)!=0);
+                });
+            }
+        }else{
+            static auto observer=safetyhook::create_mid(reinterpret_cast<void*>(base+outputSite),+[](safetyhook::Context64& c){
+                const auto* frame=reinterpret_cast<const std::byte*>(c.rbp);
+                observeLedgeReload(frame+0x2f0,get<uint8_t>(frame-0x7d,0)&&get<uint8_t>(frame-0x7f,0));
+            });
+        }
+        return;
+    }
     constexpr unsigned char contactSignature[]{0x48,0x8b,0xc4,0x55,0x53,0x56,0x57,0x41,0x54};
     constexpr unsigned char gripSignature[]{0x48,0x8b,0xc4,0x48,0x89,0x78,0x18,0x55};
     constexpr unsigned char lockSignature[]{0x33,0xd2,0xe9,0x49,0x00,0x00,0x00};
@@ -1252,6 +1650,97 @@ inline void install(void (*output)(const char*),bool deliberateJump,bool pimax) 
     rigLock=reinterpret_cast<void*>(base+rigMutex);
     trace=output;
     nativeBase=base;
+#if defined(THIEF_MANUAL_CLIMB_NATIVE_ANIMATION) && !defined(THIEF_MANUAL_CLIMB_FREE_ARMS)
+    constexpr unsigned char armedArmPass[]{0xff,0x15,0x78,0x7b,0x07,0x00,0x48,0x8b,0x15};
+    constexpr unsigned char armedTrackedPass[]{0x66,0x44,0x0f,0x6f,0x15,0x2f,0x1b,0x08,0x00};
+    constexpr unsigned char armedArmOutput[]{0x84,0xc0,0x0f,0x84,0x7d,0xfd,0xff,0xff};
+    constexpr unsigned char armedSlotSignature[]{0x48,0x89,0x5c,0x24,0x20,0x55,0x56,0x57,0x48,0x83,0xec,0x30};
+    wchar_t armedMode[2]{};
+    if(GetEnvironmentVariableW(L"THIEF_EXPERIMENTAL_ARMED_LEDGE",armedMode,2)==1&&armedMode[0]==L'1'&&
+       matches(armNativePass,armedArmPass,sizeof(armedArmPass))&&
+       matches(armTrackedPass,armedTrackedPass,sizeof(armedTrackedPass))&&
+       matches(armTargetsOut,armedArmOutput,sizeof(armedArmOutput))&&
+       matches(0x14b5d0,armedSlotSignature,sizeof(armedSlotSignature))&&
+       armedInventoryValid){
+        static auto armOutput=safetyhook::create_mid(reinterpret_cast<void*>(base+armTargetsOut),writeArmedLedgeTarget);
+        static auto armEntry=safetyhook::create_mid(reinterpret_cast<void*>(base+armNativePass),allowArmedLedgeArm);
+        armedLedgeEnabled=bool(armOutput)&&bool(armEntry);
+        if(!armedLedgeEnabled){armOutput.reset();armEntry.reset();}
+        output(armedLedgeEnabled?"Armed ledge: one-arm tracking and native trigger enabled.\n":"Armed ledge: input hooks failed.\n");
+        constexpr unsigned char shotCallback[]{0x40,0x55,0x56,0x57,0x48,0x8d,0xac,0x24,0x90,0xfa,0xff,0xff};
+        constexpr unsigned char renderedMuzzleSignature[]{0x40,0x55,0x53,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x57,0x48,0x8d,0xac,0x24};
+        constexpr unsigned char autoAimSignature[]{0x48,0x89,0x5c,0x24,0x20,0x55,0x56,0x57,0x41,0x56,0x41,0x57};
+        if(armedLedgeEnabled&&matches(0xf5fe0,renderedMuzzleSignature,sizeof(renderedMuzzleSignature)))
+            readLedgeRenderedMuzzle=reinterpret_cast<bool(*)(uintptr_t,WorldPose*)>(base+0xf5fe0);
+        if(armedLedgeEnabled&&matches(0xcdbc0,autoAimSignature,sizeof(autoAimSignature))){
+            armedLedgeAutoAimHook=safetyhook::create_inline(reinterpret_cast<void*>(base+0xcdbc0),
+                reinterpret_cast<void*>(suppressArmedLedgeAutoAim));
+            if(armedLedgeAutoAimHook)output("Armed ledge: scoped native aim assistance guard installed.\n");
+        }
+        if(armedLedgeEnabled&&readActiveWeapon&&matches(0xd55a0,shotCallback,sizeof(shotCallback))){
+            armedLedgeShotHook=safetyhook::create_inline(reinterpret_cast<void*>(base+0xd55a0),
+                reinterpret_cast<void*>(steerArmedLedgeShot));
+            if(armedLedgeShotHook)output("Armed ledge: controller direction connected to native projectile steering.\n");
+            const auto image=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+            const auto afterSpread=image+(lostLegacyProcess?0x1519f06:0x144ce49);
+            uint8_t bytes[7]{};
+            const uint8_t expected[]{0x48,0x8b,0x86,static_cast<uint8_t>(lostLegacyProcess?0xe0:0xc0),0x04,0x00,0x00};
+            if(armedLedgeShotHook&&ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(afterSpread),
+               bytes,sizeof(bytes),nullptr)&&!std::memcmp(bytes,expected,sizeof(expected))){
+                static auto finalShot=safetyhook::create_mid(reinterpret_cast<void*>(afterSpread),finishArmedLedgeShot);
+                if(finalShot)output("Armed ledge: post-spread native projectile alignment installed.\n");
+            }
+        }
+        constexpr unsigned char handCallback[]{0x40,0x56,0x48,0x81,0xec,0xd0,0x03,0x00,0x00};
+        constexpr unsigned char locatorCallback[]{0x48,0x89,0x5c,0x24,0x18,0x55,0x56,0x41,0x56};
+        constexpr unsigned char fireQueueCallback[]{0x40,0x55,0x56,0x48,0x8d,0xac,0x24,0x58,0xfc,0xff,0xff};
+        const uintptr_t sites[]{0xcb160,0xcb420,0xcb6e0,0xcb9a0,0xcbc60,0xcbf20,0xcc1e0,0xcc4a0};
+        void (*callbacks[])(safetyhook::Context&){selectArmedLedgeSide<0>,selectArmedLedgeSide<1>,
+            selectArmedLedgeSide<2>,selectArmedLedgeSide<3>,selectArmedLedgeSide<4>,selectArmedLedgeSide<5>,
+            selectArmedLedgeSide<6>,selectArmedLedgeSide<7>};
+        if(armedLedgeEnabled&&matches(0xd52d0,locatorCallback,sizeof(locatorCallback))){
+            bool ready=true;
+            for(unsigned i=0;i<ledgeSideHooks.size()&&ready;++i){
+                if(!matches(sites[i],handCallback,sizeof(handCallback))){ready=false;break;}
+                ledgeSideHooks[i]=safetyhook::create_inline(reinterpret_cast<void*>(base+sites[i]),
+                    reinterpret_cast<void*>(callbacks[i]),safetyhook::InlineHook::StartDisabled);
+                ready=bool(ledgeSideHooks[i]);
+            }
+            if(ready){
+                ledgeAttachmentHook=safetyhook::create_inline(reinterpret_cast<void*>(base+0xd52d0),
+                    reinterpret_cast<void*>(selectArmedLedgeAttachment),safetyhook::InlineHook::StartDisabled);
+                ready=bool(ledgeAttachmentHook)&&bool(ledgeAttachmentHook.enable());
+            }
+            if(ready)for(auto& hand:ledgeSideHooks)if(!hand.enable()){ready=false;break;}
+            if(!ready){for(auto& hand:ledgeSideHooks)hand.reset();ledgeAttachmentHook.reset();}
+            output(ready?"Armed ledge: draw side and attachment use the configured weapon hand.\n":
+                "Armed ledge: weapon-side adapters could not be installed.\n");
+        }
+        const auto image=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+        if(armedLedgeEnabled&&thief::gameBinary()!=thief::GameBinary::Unknown&&ledgeAttachmentHook){
+            // These native entry points are already wrapped by the verified
+            // stock proxy. Invoke them from a simulation update, never IK.
+            setLedgeWeaponHand=reinterpret_cast<void(*)(uintptr_t,unsigned)>(image+(lostLegacyProcess?0x10ac270:0x1020cd0));
+            setLedgeWeaponLocator=reinterpret_cast<void(*)(uintptr_t,uint32_t)>(image+(lostLegacyProcess?0x1ed0580:0x1da90a0));
+            constexpr unsigned char updateSig[]{0x40,0x55,0x57,0x48,0x8d,0xac,0x24,0xd8,0xfe,0xff,0xff};
+            if(!lostLegacyProcess&&matches(0xce900,updateSig,sizeof(updateSig))){
+                ledgeControllerUpdateHook=safetyhook::create_inline(reinterpret_cast<void*>(base+0xce900),
+                    reinterpret_cast<void*>(updateLedgeWeaponHand));
+            }
+        }
+        const auto enqueue=image+(lostLegacyProcess?0xe2a460:0xd9c8c0);
+        constexpr unsigned char enqueueSignature[]{0x40,0x53,0x48,0x83,0xec,0x70};
+        unsigned char enqueueBytes[sizeof(enqueueSignature)]{};
+        if(armedLedgeEnabled&&matches(0xcf150,fireQueueCallback,sizeof(fireQueueCallback))&&
+           ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(enqueue),enqueueBytes,sizeof(enqueueBytes),nullptr)&&
+           !std::memcmp(enqueueBytes,enqueueSignature,sizeof(enqueueBytes))){
+            queueLedgeShot=reinterpret_cast<void(*)(uintptr_t)>(enqueue);
+            ledgeFireQueueHook=safetyhook::create_inline(reinterpret_cast<void*>(base+0xcf150),
+                reinterpret_cast<void*>(queueArmedLedgeFire));
+            if(ledgeFireQueueHook)output("Armed ledge: normal hang uses native accepted-fire queue.\n");
+        }
+    }else if(armedMode[0]==L'1')output("Armed ledge: proxy signatures did not match.\n");
+#endif
 #ifdef THIEF_SHADOW_DIAGNOSTICS
     constexpr unsigned char sunResolveSignature[]{0x48,0x89,0x5c,0x24,0x18,0x48,0x89,0x74,0x24,0x20,0x55,0x57};
     constexpr unsigned char shadowRasterSignature[]{0x48,0x8b,0xc4,0x55,0x53,0x56,0x57,0x41,0x54,0x41,0x55};
@@ -1325,9 +1814,6 @@ inline void install(void (*output)(const char*),bool deliberateJump,bool pimax) 
         if(!*hook){delete hook;output("Manual climb: input hook failed.\n");return;}
         output("Manual climb: THIEF 1.3 input hook installed.\n");
     }
-    constexpr unsigned char swimPublishSignature[]{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10};
-    constexpr unsigned char legacyPadCall[]{0x4c,0x8b,0xc6,0x48,0x8d,0x95,0x70,0x06,0x00,0x00,
-        0x48,0x8d,0x8d,0x70,0x04,0x00,0x00,0xe8,0x97,0x10,0x03,0x00};
     constexpr unsigned char underwaterSignature[]{0x4c,0x8d,0x44,0x24,0x31,0x48,0x8d,0x54,0x24,0x30};
     if((!lostLegacyProcess||matches(0x142953,legacyPadCall,sizeof(legacyPadCall)))&&
        matches(swimButtonPublish,swimPublishSignature,sizeof(swimPublishSignature))&&

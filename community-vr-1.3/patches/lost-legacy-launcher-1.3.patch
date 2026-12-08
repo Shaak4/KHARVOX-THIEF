@@ -9,10 +9,16 @@
    if(!s.ContainsKey("left_hand_mode"))s["left_hand_mode"]="off";
    Choice(s,"left_hand_mode","off","full","sticks");
    s["release"]=defaults["release"];Fixed(s);
-@@ -367,6 +369,7 @@
+@@ -367,6 +369,13 @@
      LauncherFiles.AtomicBytes(target,File.ReadAllBytes(source));installed=true;
      if(logging){try{dump=new CrashDumpSession();env["THIEF_DUMP_CHANNEL"]=dump.Name;}catch(Exception e){Log("Crash dump setup failed: "+e.Message);}}
      var info=LauncherProcesses.Info(Path.Combine(game,Executable(title)),(bool)s["skip_logos"]?new[]{"skiplogos"}:new string[0],game,env,false);
++#if THIEF_SIDE_HOLSTER_EDITION
++    if((string)s["game_mode"]=="full_vr")info.EnvironmentVariables["THIEF_EXPERIMENTAL_SIDE_HOLSTER"]="1";
++#endif
++#if THIEF_ARMED_LEDGE_EDITION
++    if((string)s["game_mode"]=="full_vr"&&(bool)s["manual_climbing"]) info.EnvironmentVariables["THIEF_EXPERIMENTAL_ARMED_LEDGE"]="1";
++#endif
 +    if ((string)s["game_mode"]=="full_vr"&&(bool)s["manual_climbing"]) info.EnvironmentVariables["THIEF_EXPERIMENTAL_HAND_CLIMB"]="1";
      string pimaxLayer=Path.GetDirectoryName(package.FilePath("pimax-cinema/pimax-cinema.json"));
      foreach(var item in new[]{new KeyValuePair<string,string>("XR_API_LAYER_PATH",pimaxLayer),
@@ -59,7 +65,17 @@
  }
 --- a/src/launcher/ThiefLauncher.cs
 +++ b/src/launcher/ThiefLauncher.cs
-@@ -118,6 +118,8 @@
+@@ -44,6 +44,9 @@
+     readonly TextBlock status=new TextBlock();
+     TextBox gamePath,runtimePath;
+     Button launch;
++#if THIEF_COLLECTION_EDITION
++    Button launchLostLegacy;
++#endif
+     bool busy;
+     static Brush Brush(string color){return (Brush)new BrushConverter().ConvertFromString(color);}
+     object Value(string key){object v;return settings.TryGetValue(key,out v)?v:null;}
+@@ -118,6 +121,8 @@
          Bool(render,"enable_logging","Enable Logging",
              "Saves diagnostic logs for troubleshooting.");
          var movement=Page("Movement",nav,pageHost,helpGroups);
@@ -68,31 +84,85 @@
          ChoiceField(movement,"crouch_mode","Crouch button",new[]{new Choice("hold","Hold"),new Choice("toggle","Toggle")},
              "Hold to crouch or press once to toggle.");
          ChoiceField(movement,"movement_direction","Movement direction",new[]{new Choice("head","Head direction"),new Choice("offhand","Offhand direction")},
-@@ -246,7 +248,11 @@
+@@ -224,7 +229,11 @@
+             diagrams.Children.Add(image);
+         }
+         Heading(notes,"Quick controls");
++#if THIEF_SIDE_HOLSTER_EDITION
++        var basics=Text("Move with the left stick and turn with the right. Pull the trigger on your weapon hand to fire. Reach across your torso and squeeze the weapon-hand grip for a sidearm, or squeeze behind your weapon-side shoulder for a long gun. Either gesture can switch directly from the other weapon. With Manual reload on, take a magazine from the opposite shoulder and bring it to the weapon.",14,Brushes.White);
++#else
+         var basics=Text("Move with the left stick and turn with the right. Pull the trigger on your weapon hand to fire. Squeeze the grip at that shoulder to draw or holster. With Manual reload on, take a fresh magazine from the opposite shoulder. Simply bring it to the weapon to reload. There is no mag eject button.",14,Brushes.White);
++#endif
+         basics.Margin=new Thickness(0,0,0,7);notes.Children.Add(basics);
+         var leftHand=Text("In Left Hand Mode, move with the right stick, turn with the left and draw from the left shoulder. Vehicles, mounted guns and lockpicking keep their usual controls.",14,Brushes.White);
+         leftHand.Margin=new Thickness(0,0,0,16);notes.Children.Add(leftHand);
+@@ -246,7 +255,15 @@
          footer=new Grid{Margin=new Thickness(0,20,0,0)};footer.ColumnDefinitions.Add(new ColumnDefinition());footer.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});Grid.SetRow(footer,3);canvas.Children.Add(footer);
          status.Text="Ready.";status.Foreground=muted;status.TextWrapping=TextWrapping.Wrap;status.Margin=new Thickness(0,0,16,0);status.VerticalAlignment=VerticalAlignment.Center;footer.Children.Add(status);
          var actions=new StackPanel{Orientation=Orientation.Horizontal};Grid.SetColumn(actions,1);footer.Children.Add(actions);
-+#if THIEF_LOST_LEGACY_EDITION
-+        launch=Button("Start The Lost Legacy",async delegate{await Run();});
++#if THIEF_COLLECTION_EDITION
++        launchLostLegacy=Button("Start The Lost Legacy",async delegate{await Run("tll");});
++        actions.Children.Add(launchLostLegacy);
++        launch=Button("Start Uncharted 4",async delegate{await Run("u4");});
++#elif THIEF_LOST_LEGACY_EDITION
++        launch=Button("Start The Lost Legacy",async delegate{await Run("tll");});
 +#else
          launch=Button("Start Uncharted 4",async delegate{await Run();});
 +#endif
          launch.Background=accent;launch.Foreground=bg;launch.FontWeight=FontWeights.SemiBold;actions.Children.Add(launch);
          Select(0);
          var mode=(ComboBox)options.First(o=>o.Key=="game_mode").Control;
-@@ -437,7 +443,11 @@
+@@ -299,6 +316,9 @@
+         foreach(int index in new[]{1,2}){tabs[index].Visibility=cinema?Visibility.Collapsed:Visibility.Visible;pages[index].IsEnabled=!cinema;}
+         foreach(var option in options.Where(o=>new[]{"stereoscopic_cinema","temporal_aa","direct_eye_rendering","forced_cover","forced_cover_camera","menu_pointer","block_mouse","roomscale","body_visibility"}.Contains(o.Key)))option.Control.IsEnabled=!cinema;
+         launch.ToolTip=cinema?"Start in 3D Cinema Game mode":"Start in Full VR mode";
++#if THIEF_COLLECTION_EDITION
++        launchLostLegacy.ToolTip=launch.ToolTip;
++#endif
+     }
+     TextBlock Text(string text,double size,Brush color){return new TextBlock{Text=text,FontSize=size,Foreground=color,TextWrapping=TextWrapping.Wrap};}
+     Button Button(string caption,RoutedEventHandler action){var b=new Button{Content=caption,Padding=new Thickness(13,9,13,9),Margin=new Thickness(4,0,0,0),Background=panel,Foreground=Brushes.White,BorderBrush=Brush("#43505A"),Cursor=System.Windows.Input.Cursors.Hand};b.Click+=action;return b;}
+@@ -422,7 +442,7 @@
+         }}catch(IOException){}catch(UnauthorizedAccessException){}
+         return "";
+     }
+-    async Task Run(){
++    async Task Run(string title=null){
+         if(busy)return;
+         try{
+             // Validate the current editor contents and retry any failed autosave before starting.
+@@ -437,11 +457,14 @@
              foreach(var pair in next)settings[pair.Key]=pair.Value;
          }catch(Exception error){status.Text=error.Message;return;}
          if(LauncherProcesses.GameRunning()){status.Text="Uncharted is running. This session will not be closed. Try again after exiting the game.";return;}
-+#if THIEF_LOST_LEGACY_EDITION
-+        await RunHelper("--run","tll");
-+#else
-         await RunHelper("--run",LauncherEngine.CollectionEntry((string)settings["game_directory"]));
-+#endif
+-        await RunHelper("--run",LauncherEngine.CollectionEntry((string)settings["game_directory"]));
++        await RunHelper("--run",title??LauncherEngine.CollectionEntry((string)settings["game_directory"]));
      }
      async Task RunHelper(string mode,string title="u4"){
          if(busy)return;
-@@ -474,7 +484,7 @@
+         busy=true;launch.IsEnabled=false;
++#if THIEF_COLLECTION_EDITION
++        launchLostLegacy.IsEnabled=false;
++#endif
+         string report=null;
+         try{
+             Directory.CreateDirectory(package.Work);
+@@ -460,7 +483,13 @@
+                 status.Text=(process.ExitCode==0?"":"Launch aborted: ")+message;
+             }
+         }catch(Exception e){status.Text=e.Message;}
+-        finally{try{if(report!=null&&File.Exists(report))File.Delete(report);}catch(IOException){}busy=false;launch.IsEnabled=true;}
++        finally{
++            try{if(report!=null&&File.Exists(report))File.Delete(report);}catch(IOException){}
++            busy=false;launch.IsEnabled=true;
++#if THIEF_COLLECTION_EDITION
++            launchLostLegacy.IsEnabled=true;
++#endif
++        }
+     }
+     static void Open(string path){try{Process.Start(new ProcessStartInfo(path){UseShellExecute=true});}catch(Exception e){MessageBox.Show(e.Message,"KHARVOX THIEF");}}
+     public void Preview(string path,int page=0){
+@@ -474,7 +503,7 @@
  static class Program {
      static void WriteStartupError(string dataRoot,Exception error){
          try{
