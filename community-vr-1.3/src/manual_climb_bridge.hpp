@@ -328,8 +328,10 @@ bool ledgeAimContext(const std::byte* player){
 struct LedgeReloadOwner {uintptr_t weapon{},actorHandle{},actor{};uint32_t generation{};uint64_t at{};};
 std::mutex ledgeReloadMutex;
 LedgeReloadOwner ledgeReloadOwner;
+void (*repairGroundWeapon)(const std::byte*){};
 
 void observeLedgeReload(const std::byte* player,bool gameplay){
+    if(gameplay&&repairGroundWeapon)repairGroundWeapon(player);
     LedgeReloadOwner next{};
     if(gameplay&&ledgeAimContext(player)){
         const auto control=get<uintptr_t>(player,0x10);
@@ -1504,6 +1506,20 @@ void stabilizeSunBounds(safetyhook::Context64& context){
     context.xmm7.f32[0]=stable.y;
 }
 
+bool wadingInWater(const std::byte* player){
+    constexpr char wadingType[]=".?AVPlayerMoveModeWadeInWater@@";
+    const auto actor=get<uintptr_t>(player,0);
+    const auto image=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    uintptr_t mode{},vtable{},locator{};
+    std::array<uint32_t,6> rtti{};
+    char name[sizeof(wadingType)]{};
+    return actor&&readNative(actor+(lostLegacyProcess?0x3eb0:0x3c50),mode)&&
+        readNative(mode,vtable)&&vtable>image&&vtable-image<0x3500000&&
+        readNative(vtable-8,locator)&&readNative(locator,rtti)&&rtti[0]==1&&
+        locator==image+rtti[5]&&rtti[3]<0x3800000&&
+        readNative(image+rtti[3]+16,name)&&!std::memcmp(name,wadingType,sizeof(name));
+}
+
 void boundAnimatedHeadCamera(safetyhook::Context64& context){
     if(!(context.r12&0xff))return;
     const auto* player=reinterpret_cast<const std::byte*>(context.r14);
@@ -1511,6 +1527,7 @@ void boundAnimatedHeadCamera(safetyhook::Context64& context){
     const auto* state=reinterpret_cast<const char*>(player+0xd4);
     const auto body=get<int>(player,0xd0);
     const bool swimming=body==12;
+    const bool wading=!std::strcmp(state,".?AVMove@Player@@")&&wadingInWater(player);
     const bool crouching=std::strcmp(state,".?AVCrouch@Player@@")==0;
     const bool airborne=!std::strcmp(state,".?AVJump@Player@@")||!std::strcmp(state,".?AVFall@Player@@");
     static thread_local uintptr_t previousOwner{};
@@ -1523,7 +1540,7 @@ void boundAnimatedHeadCamera(safetyhook::Context64& context){
     previousOwner=owner;previousGeneration=generation;
     if(airborne)lastAirborne=now;
     const bool catchTransition=isEdge(player)&&lastAirborne&&now-lastAirborne<=400;
-    if(!swimming&&!crouching&&!airborne&&!catchTransition&&
+    if(!swimming&&!wading&&!crouching&&!airborne&&!catchTransition&&
        std::strcmp(state,".?AVEdgeClimbUp@Player@@")&&std::strcmp(state,".?AVOverHeadSwing@Player@@"))return;
 
     Vector head{};
@@ -1538,7 +1555,7 @@ void boundAnimatedHeadCamera(safetyhook::Context64& context){
     const auto dy=context.xmm9.f32[0]-head.y;
     const auto dz=context.xmm13.f32[0]-head.z;
     const auto residual=std::hypot(dx,dy,dz);
-    const auto limit=(crouching?.16f:swimming?.095f:.085f)*scale;
+    const auto limit=(crouching?.16f:(swimming||wading)?.095f:.085f)*scale;
     if(!std::isfinite(residual)||residual<=limit)return;
     const float fraction=limit/residual;
     // Both the layer's shared camera carrier and its final output consume
@@ -1549,7 +1566,8 @@ void boundAnimatedHeadCamera(safetyhook::Context64& context){
     static uint64_t nextReport{};
     if(now>=nextReport){
         nextReport=now+2000;
-        trace(swimming?"Animated head anchor: swim correction applied.\n":"Animated head anchor: traversal correction applied.\n");
+        if(wading)trace("Animated head anchor: shallow-water walk correction applied.\n");
+        else trace(swimming?"Animated head anchor: swim correction applied.\n":"Animated head anchor: traversal correction applied.\n");
     }
 }
 

@@ -25,6 +25,8 @@ The final play configuration uses the game’s own dive and duel buttons. Experi
 
 - The dedicated launcher starts Chloe’s campaign directly. Select **Full VR** and enable **Escalada por gestos (experimental)** to activate the gesture controls.
 - The port routes climbing, two-arm jumping, bar swing, swimming, water exit and ground-rope pulls through The Lost Legacy’s controller path. The game’s animations and diving controls still apply.
+- In Full VR with a left-handed layout, Chloe's pistol retains the drawn left-hand attachment and the initial palm and weapon pose when the right hand takes support. The tester confirmed in the headset that the pistol remained visible, could fire and sat in the hands. The holster gesture is unchanged.
+- The head anchor also covers walking in shallow water, which the game reports as a separate movement mode. Package verification passed. This camera change still needs headset confirmation.
 - Stereo cinematics can reuse the most recent stereo pair for up to 45 ms when a renderable frame arrives without layers. This targets short gaps seen in the OpenXR logs. In-headset confirmation is pending.
 - Package and game-version verification passed for both campaigns. Simulated input checks passed for the two-arm jump, swimming strokes and the request to exit the water. A simulated OpenXR check confirmed that short cinema gaps are filled and that expired or hidden frames stay empty. Piton transfers, bar swing and rope pulls still need scene-by-scene headset testing.
 
