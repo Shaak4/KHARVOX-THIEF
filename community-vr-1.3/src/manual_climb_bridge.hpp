@@ -26,6 +26,10 @@ constexpr uintptr_t climbAxes = 0x131300;
 constexpr uintptr_t cinemaCopyGate = 0x43487;
 constexpr uintptr_t afterCinemaCopy = 0x43d4f;
 constexpr uintptr_t swimButtonPublish = 0x173a00;
+constexpr uintptr_t nativeReloadBlock = 0xd9700;
+constexpr uintptr_t nativeManualReload = 0xdcfb0;
+constexpr uintptr_t nativeManualCocking = 0xe31f0;
+constexpr uintptr_t activeWeaponSample = 0xcd750;
 constexpr uintptr_t nativeUnderwaterSample = 0x1749c5;
 constexpr uintptr_t groundRopeAttached = 0x145650;
 constexpr uintptr_t contactRead = 0xca880;
@@ -140,6 +144,29 @@ template<class T> bool readNative(uintptr_t address,T& value){
     SIZE_T size{};
     return address&&ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(address),
         &value,sizeof(value),&size)&&size==sizeof(value);
+}
+using ActiveWeaponSample=uintptr_t(*)(const std::byte*);
+ActiveWeaponSample readActiveWeapon{};
+
+bool atticToyGun(uintptr_t weapon){
+    uint32_t type{};
+    return weapon&&readNative(weapon+0x820,type)&&type==0xa0884721u;
+}
+
+bool retainOriginalReload() noexcept {return false;}
+void retainOriginalCocking() noexcept {}
+
+void bypassToyReloadBlock(safetyhook::Context64& context){
+    if(atticToyGun(context.rcx))
+        context.rip=reinterpret_cast<uintptr_t>(retainOriginalReload);
+}
+void bypassToyManualReload(safetyhook::Context64& context){
+    if(context.rcx&&atticToyGun(readActiveWeapon(reinterpret_cast<const std::byte*>(context.rcx))))
+        context.rip=reinterpret_cast<uintptr_t>(retainOriginalReload);
+}
+void bypassToyManualCocking(safetyhook::Context64& context){
+    if(context.rcx&&atticToyGun(readActiveWeapon(reinterpret_cast<const std::byte*>(context.rcx))))
+        context.rip=reinterpret_cast<uintptr_t>(retainOriginalCocking);
 }
 #ifdef THIEF_MANUAL_CLIMB_FREE_ARMS
 struct GripRotation {float x,y,z,w;};
@@ -1153,8 +1180,6 @@ inline void install(void (*output)(const char*),bool deliberateJump,bool pimax) 
     if (attempted) return;
     attempted=true;
     pimaxJump=deliberateJump;
-    wchar_t enabled[2]{};
-    if (GetEnvironmentVariableW(L"THIEF_EXPERIMENTAL_HAND_CLIMB",enabled,2)!=1||enabled[0]!=L'1')return;
     if (!GetModuleHandleW(L"u4.exe")&&!GetModuleHandleW(L"u4-l.exe"))return;
     const HANDLE snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPMODULE,GetCurrentProcessId());
     if(snapshot==INVALID_HANDLE_VALUE)return;
@@ -1173,6 +1198,28 @@ inline void install(void (*output)(const char*),bool deliberateJump,bool pimax) 
     const auto matches=[base](uintptr_t rva,const unsigned char* bytes,size_t size){
         return !std::memcmp(reinterpret_cast<void*>(base+rva),bytes,size);
     };
+    // CactusVRStudios v1.4 (fbea168): the attic script owns toy-gun darts.
+    // Forward native reload and exclude only that U4 weapon from VR reload
+    // and cocking. These signatures are specific to the packaged 1.3 build.
+    constexpr unsigned char weaponSampleSignature[]{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xec,0x20};
+    constexpr unsigned char reloadBlockSignature[]{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x48,0x89,0x7c,0x24,0x18,0x55};
+    constexpr unsigned char manualWeaponSignature[]{0x48,0x8b,0xc4,0x48,0x89,0x58,0x10,0x48,0x89,0x70,0x18,0x48,0x89,0x78,0x20,0x55};
+    if(matches(activeWeaponSample,weaponSampleSignature,sizeof(weaponSampleSignature))&&
+       matches(nativeReloadBlock,reloadBlockSignature,sizeof(reloadBlockSignature))&&
+       matches(nativeManualReload,manualWeaponSignature,sizeof(manualWeaponSignature))&&
+       matches(nativeManualCocking,manualWeaponSignature,sizeof(manualWeaponSignature))){
+        readActiveWeapon=reinterpret_cast<ActiveWeaponSample>(base+activeWeaponSample);
+        static auto block=safetyhook::create_mid(reinterpret_cast<void*>(base+nativeReloadBlock),bypassToyReloadBlock);
+        static auto reload=safetyhook::create_mid(reinterpret_cast<void*>(base+nativeManualReload),bypassToyManualReload);
+        static auto cock=safetyhook::create_mid(reinterpret_cast<void*>(base+nativeManualCocking),bypassToyManualCocking);
+        if(block&&reload&&cock)output("Attic toy gun: original reload enabled (CactusVRStudios v1.4 backport).\n");
+        else{
+            block.reset();reload.reset();cock.reset();
+            output("Attic toy gun: reload hook failed.\n");
+        }
+    }else output("Attic toy gun: reload signature mismatch.\n");
+    wchar_t enabled[2]{};
+    if(GetEnvironmentVariableW(L"THIEF_EXPERIMENTAL_HAND_CLIMB",enabled,2)!=1||enabled[0]!=L'1')return;
     constexpr unsigned char contactSignature[]{0x48,0x8b,0xc4,0x55,0x53,0x56,0x57,0x41,0x54};
     constexpr unsigned char gripSignature[]{0x48,0x8b,0xc4,0x48,0x89,0x78,0x18,0x55};
     constexpr unsigned char lockSignature[]{0x33,0xd2,0xe9,0x49,0x00,0x00,0x00};

@@ -13,6 +13,8 @@ Community modifications for **Uncharted 4: A Thief’s End** in *Uncharted: Lega
 - Camera attachment adjustments for swimming, crouching and traversal. A Pimax pause guard defers menu-image copies while headset input is unavailable.
 - Cinema support includes stereo submission on Pimax, feathered edges and menu pointer size compensation. The local test build also exercised earlier full-body and Frame Generation recovery changes. Their complete 1.3 integration depends on the matching base release.
 
+- Backports Cactus's [v1.4 attic toy-pistol fix](https://github.com/CactusVRStudios/KHARVOX-THIEF/releases/tag/v1.4). The toy pistol uses the game's native reload and cocking behavior.
+
 The final play configuration uses the game’s own dive and duel buttons. Experimental free-arm climbing and shadow comparisons were separate tests. The shadow flicker remains unresolved.
 
 ## Files and testing
