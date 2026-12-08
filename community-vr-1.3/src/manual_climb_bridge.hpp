@@ -22,6 +22,7 @@ namespace manual_climb_bridge {
 namespace {
 constexpr uintptr_t outputSite = 0x145132;
 constexpr uintptr_t trackingRead = 0xb7f70;
+bool lostLegacyProcess{};
 constexpr uintptr_t climbAxes = 0x131300;
 constexpr uintptr_t cinemaCopyGate = 0x43487;
 constexpr uintptr_t afterCinemaCopy = 0x43d4f;
@@ -393,12 +394,13 @@ bool pitonPlanted(const std::byte* player){
     if(!player||!isEdge(player))return false;
     const auto actor=get<uintptr_t>(player,0);
     const auto module=GetModuleHandleW(L"u4.exe");
-    const auto image=reinterpret_cast<uintptr_t>(module?module:GetModuleHandleW(L"u4-l.exe"));
+    const auto image=reinterpret_cast<uintptr_t>(lostLegacyProcess?GetModuleHandleW(L"tll.exe"):
+        (module?module:GetModuleHandleW(L"u4-l.exe")));
     if(!actor||!image)return false;
     uintptr_t controller{},vtable{},owner{};
     int total{},planted{};
-    return readNative(actor+0x1d60,controller)&&controller&&
-        readNative(controller,vtable)&&vtable==image+0x28e6d70&&
+    return readNative(actor+(lostLegacyProcess?0x1fc0:0x1d60),controller)&&controller&&
+        readNative(controller,vtable)&&vtable==image+(lostLegacyProcess?0x2a34280:0x28e6d70)&&
         readNative(controller+8,owner)&&owner==actor&&
         readNative(controller+0x10,total)&&readNative(controller+0x14,planted)&&
         planted>0&&planted<=total;
@@ -581,10 +583,14 @@ void observeUnderwater(safetyhook::Context64& context){
     underwaterAt=GetTickCount64();
 }
 
+void applyMappedPad(const std::byte* player,XINPUT_GAMEPAD* pad,bool gameplay,bool tracked);
+
 void applyPhysicalSwimming(safetyhook::Context64& context){
     const auto* player=reinterpret_cast<const std::byte*>(context.rcx);
     const auto* snapshot=reinterpret_cast<const std::byte*>(context.rdx);
     auto* pad=reinterpret_cast<XINPUT_GAMEPAD*>(context.r8);
+    const bool gameplay=(context.r9&0xff)!=0;
+    if(lostLegacyProcess&&player&&pad)applyMappedPad(player,pad,gameplay,gameplay);
     std::lock_guard guard(swimTrackingMutex);
     if(!(context.r9&0xff)||!player||!snapshot||!pad||get<int>(player,0xd0)!=12||
        get<uint8_t>(snapshot,0x118)!=1){
@@ -676,12 +682,9 @@ bool applyPhysicalBarSwing(const std::byte* player,XINPUT_GAMEPAD& pad,bool know
     return knownBar||swing.ready;
 }
 
-void mappedPad(safetyhook::Context& context) {
-    const auto* frame = reinterpret_cast<const std::byte*>(context.rbp);
-    const auto* player = frame + 0x2f0;
-    auto* pad = reinterpret_cast<XINPUT_GAMEPAD*>(context.rbx);
-    const bool nativeBar=pad&&nativeBarInput(player);
-    const bool eligibleBarStart=pad&&get<uint8_t>(frame-0x7d,0)&&get<uint8_t>(frame-0x7f,0)&&isEdge(player);
+void applyMappedPad(const std::byte* player,XINPUT_GAMEPAD* pad,bool gameplay,bool tracked) {
+    const bool nativeBar=pad&&(!lostLegacyProcess||gameplay)&&nativeBarInput(player);
+    const bool eligibleBarStart=gameplay&&pad&&isEdge(player);
     const bool physicalBar=(nativeBar||eligibleBarStart)&&applyPhysicalBarSwing(player,*pad,nativeBar);
     if(nativeBar||physicalBar){
         gesture.clear();
@@ -692,8 +695,8 @@ void mappedPad(safetyhook::Context& context) {
         return;
     }
     if(!eligibleBarStart)barTracking={};
-    if(applyPhysicalRopePull(player,pad,get<uint8_t>(frame-0x7d,0)&&get<uint8_t>(frame-0x7f,0)))return;
-    applyGroundArmJump(player,pad,get<uint8_t>(frame-0x7d,0)&&get<uint8_t>(frame-0x7f,0));
+    if(applyPhysicalRopePull(player,pad,gameplay))return;
+    applyGroundArmJump(player,pad,gameplay);
 #ifdef THIEF_MANUAL_CLIMB_NATIVE_ANIMATION
     const auto transferNow=GetTickCount64();
     const auto* state=player+0xd4;
@@ -704,7 +707,7 @@ void mappedPad(safetyhook::Context& context) {
             !std::memcmp(state,".?AVFall@Player@@",sizeof(".?AVFall@Player@@"));
         if(owner!=transfer.owner||generation!=transfer.generation||transferNow-transfer.started>2300)
             transfer={};
-        else if(travelling&&get<uint8_t>(frame-0x7d,0)) {
+        else if(travelling&&tracked) {
             transfer.flew=true;
             TrackingBuffer flight;
             if(readTracking(&flight)==&flight){
@@ -715,7 +718,7 @@ void mappedPad(safetyhook::Context& context) {
     }
 #endif
     // Matches the native post-merge path immediately after its own pull-up check.
-    if (!pad || !get<uint8_t>(frame-0x7d,0) || !get<uint8_t>(frame-0x7f,0) ||
+    if (!pad || !gameplay ||
         std::memcmp(player+0xd4,".?AVEdge@Player@@",sizeof(".?AVEdge@Player@@"))!=0) {
         gesture.clear();
         playerOwner=0;
@@ -1025,6 +1028,13 @@ void mappedPad(safetyhook::Context& context) {
     }
 }
 }
+void mappedPad(safetyhook::Context& context) {
+    const auto* frame=reinterpret_cast<const std::byte*>(context.rbp);
+    const bool tracked=get<uint8_t>(frame-0x7d,0)!=0;
+    const bool gameplay=tracked&&get<uint8_t>(frame-0x7f,0);
+    applyMappedPad(frame+0x2f0,reinterpret_cast<XINPUT_GAMEPAD*>(context.rbx),gameplay,tracked);
+}
+
 void easeClimbCameraCenter(safetyhook::Context64& context) {
     const auto* player=reinterpret_cast<const std::byte*>(context.r14);
     const auto* frame=reinterpret_cast<const std::byte*>(context.rbp-0x70);
@@ -1180,7 +1190,8 @@ inline void install(void (*output)(const char*),bool deliberateJump,bool pimax) 
     if (attempted) return;
     attempted=true;
     pimaxJump=deliberateJump;
-    if (!GetModuleHandleW(L"u4.exe")&&!GetModuleHandleW(L"u4-l.exe"))return;
+    lostLegacyProcess=GetModuleHandleW(L"tll.exe")!=nullptr;
+    if (!lostLegacyProcess&&!GetModuleHandleW(L"u4.exe")&&!GetModuleHandleW(L"u4-l.exe"))return;
     const HANDLE snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPMODULE,GetCurrentProcessId());
     if(snapshot==INVALID_HANDLE_VALUE)return;
     MODULEENTRY32W module{};module.dwSize=sizeof(module);
@@ -1204,7 +1215,7 @@ inline void install(void (*output)(const char*),bool deliberateJump,bool pimax) 
     constexpr unsigned char weaponSampleSignature[]{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xec,0x20};
     constexpr unsigned char reloadBlockSignature[]{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x48,0x89,0x7c,0x24,0x18,0x55};
     constexpr unsigned char manualWeaponSignature[]{0x48,0x8b,0xc4,0x48,0x89,0x58,0x10,0x48,0x89,0x70,0x18,0x48,0x89,0x78,0x20,0x55};
-    if(matches(activeWeaponSample,weaponSampleSignature,sizeof(weaponSampleSignature))&&
+    if(!lostLegacyProcess&&matches(activeWeaponSample,weaponSampleSignature,sizeof(weaponSampleSignature))&&
        matches(nativeReloadBlock,reloadBlockSignature,sizeof(reloadBlockSignature))&&
        matches(nativeManualReload,manualWeaponSignature,sizeof(manualWeaponSignature))&&
        matches(nativeManualCocking,manualWeaponSignature,sizeof(manualWeaponSignature))){
@@ -1217,7 +1228,7 @@ inline void install(void (*output)(const char*),bool deliberateJump,bool pimax) 
             block.reset();reload.reset();cock.reset();
             output("Attic toy gun: reload hook failed.\n");
         }
-    }else output("Attic toy gun: reload signature mismatch.\n");
+    }else if(!lostLegacyProcess)output("Attic toy gun: reload signature mismatch.\n");
     wchar_t enabled[2]{};
     if(GetEnvironmentVariableW(L"THIEF_EXPERIMENTAL_HAND_CLIMB",enabled,2)!=1||enabled[0]!=L'1')return;
     constexpr unsigned char contactSignature[]{0x48,0x8b,0xc4,0x55,0x53,0x56,0x57,0x41,0x54};
@@ -1309,17 +1320,23 @@ inline void install(void (*output)(const char*),bool deliberateJump,bool pimax) 
 #else
     output("Manual climb: original arm and body animation active.\n");
 #endif
-    auto* hook=new safetyhook::MidHook(safetyhook::create_mid(reinterpret_cast<void*>(base+outputSite),mappedPad));
-    if(!*hook){delete hook;output("Manual climb: input hook failed.\n");return;}
-    output("Manual climb: THIEF 1.3 input hook installed.\n");
+    if(!lostLegacyProcess){
+        auto* hook=new safetyhook::MidHook(safetyhook::create_mid(reinterpret_cast<void*>(base+outputSite),mappedPad));
+        if(!*hook){delete hook;output("Manual climb: input hook failed.\n");return;}
+        output("Manual climb: THIEF 1.3 input hook installed.\n");
+    }
     constexpr unsigned char swimPublishSignature[]{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10};
+    constexpr unsigned char legacyPadCall[]{0x4c,0x8b,0xc6,0x48,0x8d,0x95,0x70,0x06,0x00,0x00,
+        0x48,0x8d,0x8d,0x70,0x04,0x00,0x00,0xe8,0x97,0x10,0x03,0x00};
     constexpr unsigned char underwaterSignature[]{0x4c,0x8d,0x44,0x24,0x31,0x48,0x8d,0x54,0x24,0x30};
-    if(matches(swimButtonPublish,swimPublishSignature,sizeof(swimPublishSignature))&&
+    if((!lostLegacyProcess||matches(0x142953,legacyPadCall,sizeof(legacyPadCall)))&&
+       matches(swimButtonPublish,swimPublishSignature,sizeof(swimPublishSignature))&&
        matches(nativeUnderwaterSample,underwaterSignature,sizeof(underwaterSignature))){
         static auto underwater=safetyhook::create_mid(reinterpret_cast<void*>(base+nativeUnderwaterSample),observeUnderwater);
         if(underwater){
             static auto swimming=safetyhook::create_mid(reinterpret_cast<void*>(base+swimButtonPublish),applyPhysicalSwimming);
             output(swimming?"Physical swimming: input hooks installed.\n":"Physical swimming: input hook failed.\n");
+            if(lostLegacyProcess&&swimming)output("Lost Legacy: gestures installed on the native controller path.\n");
         }else output("Physical swimming: underwater observation hook failed.\n");
     }else output("Physical swimming: signature mismatch.\n");
     constexpr unsigned char climbAxesSignature[]{0x48,0x8b,0xc4,0x48,0x89,0x58,0x08,0x48,0x89,0x70,0x10,0x48,0x89,0x78,0x18};

@@ -1,6 +1,6 @@
 # KHARVOX THIEF · Community VR controls
 
-Community modifications for **Uncharted 4: A Thief’s End** in *Uncharted: Legacy of Thieves Collection*. Requires a legally obtained PC copy of the game and a compatible KHARVOX THIEF 1.3 installation.
+Community modifications for **Uncharted 4: A Thief’s End** and an experimental port for **Uncharted: The Lost Legacy** in *Uncharted: Legacy of Thieves Collection*. Requires a legally obtained PC copy of the game and a compatible KHARVOX THIEF 1.3 installation.
 
 **Original project and credit.** KHARVOX THIEF was created by Cactus and published by CactusVRStudios. Thanks to Cactus and the upstream contributors for the VR mod and for inviting community testing. This is a community contribution. Official upstream releases and integration decisions remain with the maintainers. [Original KHARVOX THIEF repository](https://github.com/CactusVRStudios/KHARVOX-THIEF)
 
@@ -17,12 +17,20 @@ Community modifications for **Uncharted 4: A Thief’s End** in *Uncharted: Lega
 
 The final play configuration uses the game’s own dive and duel buttons. Experimental free-arm climbing and shadow comparisons were separate tests. The shadow flicker remains unresolved.
 
+## The Lost Legacy
+
+- The dedicated launcher starts Chloe’s campaign directly. Select **Full VR** and enable **Escalada por gestos (experimental)** to activate the gesture controls.
+- The port routes climbing, two-arm jumping, bar swing, swimming, water exit and ground-rope pulls through The Lost Legacy’s controller path. The game’s animations and diving controls still apply.
+- Stereo cinematics can reuse the most recent stereo pair for up to 45 ms when a renderable frame arrives without layers. This targets short gaps seen in the OpenXR logs. In-headset confirmation is pending.
+- Package and game-version verification passed for both campaigns. Simulated input checks passed for the two-arm jump, swimming strokes and the request to exit the water. A simulated OpenXR check confirmed that short cinema gaps are filled and that expired or hidden frames stay empty. Piton transfers, bar swing and rope pulls still need scene-by-scene headset testing.
+
 ## Files and testing
 
 - [Gesture guide in Spanish](docs/Uncharted-VR-1.3-Guia-de-gestos.png)
 - [Corrections and extras in Spanish](docs/Uncharted-VR-1.3-Correcciones-y-Extras.png)
 - [Source and build notes](BUILD.md)
 - [Independent stick-layout patch](patches/keep-standard-left-handed-sticks.patch)
+- [The Lost Legacy launcher source patch](patches/lost-legacy-launcher-1.3.patch)
 
 The local final launcher passed package, profile and game-version verification. The game and headset were not launched during that verification. Headset behavior varies by scene and runtime.
 

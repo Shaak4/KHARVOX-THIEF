@@ -22,12 +22,21 @@ struct Instance {
     PFN_xrDestroySession destroySession{};
     PFN_xrLocateViews locate{};
     PFN_xrEndFrame endFrame{};
+    PFN_xrWaitFrame waitFrame{};
+    PFN_xrDestroySwapchain destroySwapchain{};
+    PFN_xrDestroySpace destroySpace{};
     bool pimax{};
 };
 std::mutex lock;
 std::unordered_map<XrInstance, Instance> instances;
 std::unordered_map<XrSession, XrInstance> sessions;
 std::unordered_map<XrSession, std::shared_ptr<cinema_edge::Mask>> masks;
+struct CinemaHistory {
+    std::array<XrCompositionLayerQuad,2> quads{};
+    XrTime shown{};
+    bool shouldRender{};
+};
+std::unordered_map<XrSession,CinemaHistory> cinemaHistory;
 
 template<class T>
 T resolve(const Instance& instance, XrInstance handle, const char* name) {
@@ -118,7 +127,7 @@ XrSwapchain cinemaMask(XrSession session, const Instance& instance) {
     return mask->image(instance.next,handle,session);
 }
 
-XrResult XRAPI_CALL endFrame(XrSession session, const XrFrameEndInfo* frame) {
+XrResult submitFrame(XrSession session, const XrFrameEndInfo* frame) {
     const auto instance = sessionInstance(session);
     if (!instance.endFrame) return XR_ERROR_HANDLE_INVALID;
     if (!frame || !frame->layers || frame->layerCount < 2)
@@ -213,6 +222,88 @@ XrResult XRAPI_CALL endFrame(XrSession session, const XrFrameEndInfo* frame) {
     return instance.endFrame(session,frame);
 }
 
+XrResult XRAPI_CALL endFrame(XrSession session,const XrFrameEndInfo* frame) {
+    if(!manual_climb_bridge::lostLegacyProcess||!frame||frame->next)
+        return submitFrame(session,frame);
+    std::array<XrCompositionLayerQuad,2> quads{};
+    bool hasPair=false;
+    if(frame->layers){
+        for(uint32_t i=0;i+1<frame->layerCount;++i){
+            const auto* left=asQuad(frame->layers[i]);
+            const auto* right=asQuad(frame->layers[i+1]);
+            if(left&&right&&!left->next&&!right->next&&isCinemaPair(*left,*right)){
+                quads={*left,*right};
+                hasPair=true;
+                break;
+            }
+        }
+    }
+    bool repeat=false;
+    {
+        std::lock_guard guard(lock);
+        auto& history=cinemaHistory[session];
+        constexpr XrDuration hold=45'000'000; // Up to four frames at 90 Hz.
+        repeat=!frame->layerCount&&history.shouldRender&&history.shown&&
+            frame->displayTime>history.shown&&frame->displayTime-history.shown<=hold;
+        if(repeat)quads=history.quads;
+        if(!repeat&&!hasPair)history.shown=0;
+    }
+    if(repeat){
+        const XrCompositionLayerBaseHeader* layers[]{
+            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quads[0]),
+            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quads[1])};
+        auto retained=*frame;
+        retained.layerCount=2;
+        retained.layers=layers;
+        return submitFrame(session,&retained);
+    }
+    const auto result=submitFrame(session,frame);
+    if(hasPair){
+        std::lock_guard guard(lock);
+        auto& history=cinemaHistory[session];
+        history.quads=quads;
+        history.shown=XR_SUCCEEDED(result)?frame->displayTime:0;
+    }
+    return result;
+}
+
+XrResult XRAPI_CALL waitFrame(XrSession session,const XrFrameWaitInfo* info,XrFrameState* state){
+    const auto instance=sessionInstance(session);
+    const auto result=instance.waitFrame(session,info,state);
+    if(manual_climb_bridge::lostLegacyProcess&&XR_SUCCEEDED(result)){
+        std::lock_guard guard(lock);
+        auto& history=cinemaHistory[session];
+        history.shouldRender=state->shouldRender!=XR_FALSE;
+        if(!history.shouldRender)history.shown=0;
+    }
+    return result;
+}
+
+template<class Handle,class Test,class Function>
+XrResult destroyCinemaResource(Handle handle,Test matches,Function Instance::* func){
+    Function next=nullptr;
+    {
+        std::lock_guard guard(lock);
+        for(auto& entry:cinemaHistory){
+            auto& history=entry.second;
+            if(history.shown&&(matches(history.quads[0],handle)||matches(history.quads[1],handle)))
+                history.shown=0;
+        }
+        // A runtime dispatch trampoline is shared by the instances of this layer.
+        if(!instances.empty())next=instances.begin()->second.*func;
+    }
+    return next?next(handle):XR_ERROR_HANDLE_INVALID;
+}
+
+XrResult XRAPI_CALL destroySwapchain(XrSwapchain handle){
+    return destroyCinemaResource(handle,[](const auto& q,auto value){return q.subImage.swapchain==value;},
+        &Instance::destroySwapchain);
+}
+XrResult XRAPI_CALL destroySpace(XrSpace handle){
+    return destroyCinemaResource(handle,[](const auto& q,auto value){return q.space==value;},
+        &Instance::destroySpace);
+}
+
 XrResult XRAPI_CALL createSession(XrInstance handle,const XrSessionCreateInfo* info,XrSession* session) {
     Instance instance;
     {
@@ -247,6 +338,7 @@ XrResult XRAPI_CALL destroySession(XrSession session) {
     if (XR_SUCCEEDED(result)) {
         std::lock_guard guard(lock);
         masks.erase(session);
+        cinemaHistory.erase(session);
         sessions.erase(session);
     }
     return result;
@@ -266,6 +358,7 @@ XrResult XRAPI_CALL destroyInstance(XrInstance handle) {
         std::erase_if(sessions,[handle](const auto& entry){
             if (entry.second!=handle) return false;
             masks.erase(entry.first);
+            cinemaHistory.erase(entry.first);
             return true;
         });
         instances.erase(handle);
@@ -292,6 +385,11 @@ XrResult XRAPI_CALL getProc(XrInstance handle,const char* name,PFN_xrVoidFunctio
     else if (!std::strcmp(name,"xrCreateSession")) *function=reinterpret_cast<PFN_xrVoidFunction>(createSession);
     else if (!std::strcmp(name,"xrDestroySession")) *function=reinterpret_cast<PFN_xrVoidFunction>(destroySession);
     else if (!std::strcmp(name,"xrEndFrame")) *function=reinterpret_cast<PFN_xrVoidFunction>(endFrame);
+    else if (!std::strcmp(name,"xrWaitFrame")) *function=reinterpret_cast<PFN_xrVoidFunction>(waitFrame);
+    else if (!std::strcmp(name,"xrDestroySwapchain")&&manual_climb_bridge::lostLegacyProcess)
+        *function=reinterpret_cast<PFN_xrVoidFunction>(destroySwapchain);
+    else if (!std::strcmp(name,"xrDestroySpace")&&manual_climb_bridge::lostLegacyProcess)
+        *function=reinterpret_cast<PFN_xrVoidFunction>(destroySpace);
     return result;
 }
 
@@ -306,6 +404,9 @@ XrResult XRAPI_CALL createInstance(const XrInstanceCreateInfo* info,const XrApiL
     instance.destroySession=resolve<PFN_xrDestroySession>(instance,*handle,"xrDestroySession");
     instance.locate=resolve<PFN_xrLocateViews>(instance,*handle,"xrLocateViews");
     instance.endFrame=resolve<PFN_xrEndFrame>(instance,*handle,"xrEndFrame");
+    instance.waitFrame=resolve<PFN_xrWaitFrame>(instance,*handle,"xrWaitFrame");
+    instance.destroySwapchain=resolve<PFN_xrDestroySwapchain>(instance,*handle,"xrDestroySwapchain");
+    instance.destroySpace=resolve<PFN_xrDestroySpace>(instance,*handle,"xrDestroySpace");
     const auto getProperties=resolve<PFN_xrGetInstanceProperties>(instance,*handle,"xrGetInstanceProperties");
     XrInstanceProperties properties{XR_TYPE_INSTANCE_PROPERTIES};
     bool deliberateJump=false;

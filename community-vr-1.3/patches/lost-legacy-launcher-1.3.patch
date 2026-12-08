@@ -1,0 +1,103 @@
+--- a/src/launcher/LauncherEngine.cs
++++ b/src/launcher/LauncherEngine.cs
+@@ -69,6 +69,8 @@
+   if(!s.ContainsKey("disable_cracktro"))s["disable_cracktro"]=false;
+   if(!s.ContainsKey("cinema_room"))s["cinema_room"]=true;
+   if(!(s["cinema_room"] is bool))throw new InvalidDataException("Invalid setting: cinema_room");
++  if(!s.ContainsKey("manual_climbing"))s["manual_climbing"]=false;
++  if(!(s["manual_climbing"] is bool))throw new InvalidDataException("Invalid setting: manual_climbing");
+   if(!s.ContainsKey("left_hand_mode"))s["left_hand_mode"]="off";
+   Choice(s,"left_hand_mode","off","full","sticks");
+   s["release"]=defaults["release"];Fixed(s);
+@@ -367,6 +369,7 @@
+     LauncherFiles.AtomicBytes(target,File.ReadAllBytes(source));installed=true;
+     if(logging){try{dump=new CrashDumpSession();env["THIEF_DUMP_CHANNEL"]=dump.Name;}catch(Exception e){Log("Crash dump setup failed: "+e.Message);}}
+     var info=LauncherProcesses.Info(Path.Combine(game,Executable(title)),(bool)s["skip_logos"]?new[]{"skiplogos"}:new string[0],game,env,false);
++    if ((string)s["game_mode"]=="full_vr"&&(bool)s["manual_climbing"]) info.EnvironmentVariables["THIEF_EXPERIMENTAL_HAND_CLIMB"]="1";
+     string pimaxLayer=Path.GetDirectoryName(package.FilePath("pimax-cinema/pimax-cinema.json"));
+     foreach(var item in new[]{new KeyValuePair<string,string>("XR_API_LAYER_PATH",pimaxLayer),
+                               new KeyValuePair<string,string>("XR_ENABLE_API_LAYERS","XR_APILAYER_LOCAL_pimax_cinema")}){
+--- a/src/launcher/LauncherPackage.cs
++++ b/src/launcher/LauncherPackage.cs
+@@ -62,6 +62,16 @@
+  public readonly PackageManifest Manifest;
+  readonly Func<Stream> payload;
+  public string SettingsPath {get{return Path.Combine(DataRoot,"settings.json");}}
++ public static string DefaultDataRoot {
++  get {
++#if THIEF_FREE_ARMS_EDITION
++   const string folder="KHARVOX THIEF Free Arms";
++#else
++   const string folder="KHARVOX THIEF";
++#endif
++   return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),folder);
++  }
++ }
+  public string SessionPath {get{return Path.Combine(DataRoot,"session.json");}}
+  string CracktroSeenPath {get{return Path.Combine(DataRoot,"cracktro2.seen");}}
+  public bool CracktroSeen {get{return File.Exists(CracktroSeenPath);}}
+@@ -85,7 +95,7 @@
+  public static LauncherPackage Embedded(string dataRoot=null){
+   var assembly=Assembly.GetExecutingAssembly();string manifest;
+   using(var s=assembly.GetManifestResourceStream("Thief.Package.Manifest")){if(s==null)throw new InvalidDataException("Embedded release manifest missing.");using(var r=new StreamReader(s))manifest=r.ReadToEnd();}
+-  return new LauncherPackage(dataRoot??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"KHARVOX THIEF"),manifest,()=>assembly.GetManifestResourceStream("Thief.Package.Payload"));
++  return new LauncherPackage(dataRoot??DefaultDataRoot,manifest,()=>assembly.GetManifestResourceStream("Thief.Package.Payload"));
+  }
+  internal LauncherPackage(string dataRoot,string manifest,Func<Stream> openPayload,string launcherDirectory=null){
+   DataRoot=Path.GetFullPath(dataRoot);ManifestText=manifest;payload=openPayload;
+@@ -127,6 +137,10 @@
+   }
+  }
+  public void Verify(){foreach(var f in Manifest.files)if(!Matches(f))throw new InvalidDataException("Cached file missing or modified: "+f.path);}
+- public Dictionary<string,object> Defaults(){return LauncherFiles.ReadJson(FilePath("profiles/"+Manifest.release+".json"));}
++ public Dictionary<string,object> Defaults(){
++  var defaults=LauncherFiles.ReadJson(FilePath("profiles/"+Manifest.release+".json"));
++  if(!defaults.ContainsKey("manual_climbing"))defaults["manual_climbing"]=false;
++  return defaults;
++ }
+ }
+ }
+--- a/src/launcher/ThiefLauncher.cs
++++ b/src/launcher/ThiefLauncher.cs
+@@ -118,6 +118,8 @@
+         Bool(render,"enable_logging","Enable Logging",
+             "Saves diagnostic logs for troubleshooting.");
+         var movement=Page("Movement",nav,pageHost,helpGroups);
++        Bool(movement,"manual_climbing","Escalada por gestos (experimental)",
++            "Activa los gestos de escalada y el salto con ambos brazos en Full VR. Conserva las animaciones originales.");
+         ChoiceField(movement,"crouch_mode","Crouch button",new[]{new Choice("hold","Hold"),new Choice("toggle","Toggle")},
+             "Hold to crouch or press once to toggle.");
+         ChoiceField(movement,"movement_direction","Movement direction",new[]{new Choice("head","Head direction"),new Choice("offhand","Offhand direction")},
+@@ -246,7 +248,11 @@
+         footer=new Grid{Margin=new Thickness(0,20,0,0)};footer.ColumnDefinitions.Add(new ColumnDefinition());footer.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});Grid.SetRow(footer,3);canvas.Children.Add(footer);
+         status.Text="Ready.";status.Foreground=muted;status.TextWrapping=TextWrapping.Wrap;status.Margin=new Thickness(0,0,16,0);status.VerticalAlignment=VerticalAlignment.Center;footer.Children.Add(status);
+         var actions=new StackPanel{Orientation=Orientation.Horizontal};Grid.SetColumn(actions,1);footer.Children.Add(actions);
++#if THIEF_LOST_LEGACY_EDITION
++        launch=Button("Start The Lost Legacy",async delegate{await Run();});
++#else
+         launch=Button("Start Uncharted 4",async delegate{await Run();});
++#endif
+         launch.Background=accent;launch.Foreground=bg;launch.FontWeight=FontWeights.SemiBold;actions.Children.Add(launch);
+         Select(0);
+         var mode=(ComboBox)options.First(o=>o.Key=="game_mode").Control;
+@@ -437,7 +443,11 @@
+             foreach(var pair in next)settings[pair.Key]=pair.Value;
+         }catch(Exception error){status.Text=error.Message;return;}
+         if(LauncherProcesses.GameRunning()){status.Text="Uncharted is running. This session will not be closed. Try again after exiting the game.";return;}
++#if THIEF_LOST_LEGACY_EDITION
++        await RunHelper("--run","tll");
++#else
+         await RunHelper("--run",LauncherEngine.CollectionEntry((string)settings["game_directory"]));
++#endif
+     }
+     async Task RunHelper(string mode,string title="u4"){
+         if(busy)return;
+@@ -474,7 +484,7 @@
+ static class Program {
+     static void WriteStartupError(string dataRoot,Exception error){
+         try{
+-            string directory=dataRoot??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"KHARVOX THIEF");
++            string directory=dataRoot??LauncherPackage.DefaultDataRoot;
+             Directory.CreateDirectory(directory);
+             File.WriteAllText(Path.Combine(directory,"launcher-startup-error.txt"),DateTime.UtcNow.ToString("o")+"\n"+error);
+         }catch{}
