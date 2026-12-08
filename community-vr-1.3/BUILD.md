@@ -1,0 +1,9 @@
+# Build and integration notes
+
+Build the add-on layer as a Windows x64 DLL with MSVC, the Windows SDK, Khronos OpenXR headers, and SafetyHook with its Zydis dependency. Obtain the dependencies from their respective upstream projects. The base mod’s build instructions document those dependencies. [KHARVOX THIEF upstream build instructions](https://github.com/CactusVRStudios/KHARVOX-THIEF#building-from-source)
+
+Compile `src/layer.cpp` into `PimaxCinemaXR.dll` with C++20 or newer. The final configuration defines `THIEF_INTEGRATED_CINEMA_EDGE`, `THIEF_MANUAL_CLIMB_NATIVE_ANIMATION`, `NOMINMAX`, `WIN32_LEAN_AND_MEAN`, `XR_USE_PLATFORM_WIN32`, `XR_USE_GRAPHICS_API_D3D12`, and `XR_NO_PROTOTYPES`. Match the SafetyHook library and CRT linkage. When using the amalgamated static SafetyHook build, define `ZYDIS_STATIC_BUILD` and `ZYCORE_STATIC_BUILD`. Leave `THIEF_MANUAL_CLIMB_FREE_ARMS` and `THIEF_SHADOW_DIAGNOSTICS` undefined for the final configuration.
+
+The bridge is specific to the tested KHARVOX THIEF 1.3 Windows binary. It checks instruction signatures before installing hooks. The base launcher needs to enable its OpenXR layer and pass `THIEF_EXPERIMENTAL_HAND_CLIMB=1` for the opt-in Uncharted 4 Full VR profile. Earlier or newer releases may require a source port. This snapshot does not recreate the full local launcher or its embedded base payload.
+
+For upstream integration, start with the gesture recognizers in the headers. Connect them to upstream’s native input and camera functions on the target branch. The separate stick-layout patch changes the mapper, launcher labels and regression assertions without depending on the OpenXR layer. The base commit used to prepare that patch is in `patches/tested-base.txt`. Before proposing it, rebase or apply it to the current upstream branch and run the upstream input checks.

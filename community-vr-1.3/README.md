@@ -1,0 +1,29 @@
+# KHARVOX THIEF · Community VR controls
+
+Community modifications for **Uncharted 4: A Thief’s End** in *Uncharted: Legacy of Thieves Collection*. Requires a legally obtained PC copy of the game and a compatible KHARVOX THIEF 1.3 installation.
+
+**Original project and credit.** KHARVOX THIEF was created by Cactus and published by CactusVRStudios. Thanks to Cactus and the upstream contributors for the VR mod and for inviting community testing. This is a community contribution. Official upstream releases and integration decisions remain with the maintainers. [Original KHARVOX THIEF repository](https://github.com/CactusVRStudios/KHARVOX-THIEF)
+
+## What changed
+
+- Optional gesture climbing in Full VR, with native character animations. Adds continuous lateral travel, deliberate transfers, grip confirmation, climbing down and a push to climb over a ledge.
+- Two-arm jumps from standing, running and sliding. Adds sideways impulse with a fixed, headset-relative direction and diagonal input from a planted piton.
+- Physical bar swing and release to jump. Physical swimming strokes and a two-grip reach to request the game’s water exit. Hand-over-hand pulls for an attached ground rope.
+- A left-handed layout that keeps standard movement and turning sticks. The original full-swap layout remains available.
+- Camera attachment adjustments for swimming, crouching and traversal. A Pimax pause guard defers menu-image copies while headset input is unavailable.
+- Cinema support includes stereo submission on Pimax, feathered edges and menu pointer size compensation. The local test build also exercised earlier full-body and Frame Generation recovery changes. Their complete 1.3 integration depends on the matching base release.
+
+The final play configuration uses the game’s own dive and duel buttons. Experimental free-arm climbing and shadow comparisons were separate tests. The shadow flicker remains unresolved.
+
+## Files and testing
+
+- [Gesture guide in Spanish](docs/Uncharted-VR-1.3-Guia-de-gestos.png)
+- [Corrections and extras in Spanish](docs/Uncharted-VR-1.3-Correcciones-y-Extras.png)
+- [Source and build notes](BUILD.md)
+- [Independent stick-layout patch](patches/keep-standard-left-handed-sticks.patch)
+
+The local final launcher passed package, profile and game-version verification. The game and headset were not launched during that verification. Headset behavior varies by scene and runtime.
+
+## License and distribution
+
+The original copyright notice and MIT license are reproduced in [LICENSE](LICENSE). The source snapshot contains the community OpenXR-layer changes and their gesture recognizers. The full local launcher bundles separately licensed runtimes and assets. This source package does not include that launcher, the game, save data, NVIDIA runtimes or third-party assets. Dependencies obtained separately retain their own licenses.

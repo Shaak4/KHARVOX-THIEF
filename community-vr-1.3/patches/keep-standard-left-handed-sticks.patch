@@ -1,0 +1,65 @@
+diff --git a/src/launcher/ThiefLauncher.cs b/src/launcher/ThiefLauncher.cs
+index 93f3f34..95d8b99 100644
+--- a/src/launcher/ThiefLauncher.cs
++++ b/src/launcher/ThiefLauncher.cs
+@@ -128,8 +128,8 @@ sealed class Launcher : Window {
+             "Sets the angle of each snap turn.");
+         Number(movement,"smooth_speed","Smooth turn (degrees/s)",15,240,
+             "Sets how fast you turn while holding the stick.");
+-        ChoiceField(movement,"left_hand_mode","Left Hand Mode",new[]{new Choice("off","Off"),new Choice("full","Full Button Swap"),new Choice("sticks","Stick swap only")},
+-            "Off uses the right weapon hand. Both left-hand layouts swap weapon hand, shoulders and sticks. Full Button Swap also swaps the face buttons. Stick swap only leaves them in place.");
++        ChoiceField(movement,"left_hand_mode","Left Hand Mode",new[]{new Choice("off","Off"),new Choice("full","Full Button Swap"),new Choice("sticks","Keep standard sticks")},
++            "Keep standard sticks uses the left weapon hand and the standard stick and face-button bindings. Full Button Swap mirrors the weapon hand, shoulders, sticks and face buttons.");
+         Number(movement,"stick_deadzone","Stick deadzone",.05,.4,
+             "Raise this if the character moves or turns with the sticks at rest.");
+         Number(movement,"index_grip_force","Index grip pressure",.05,.8,
+@@ -226,7 +226,7 @@ sealed class Launcher : Window {
+         Heading(notes,"Quick controls");
+         var basics=Text("Move with the left stick and turn with the right. Pull the trigger on your weapon hand to fire. Squeeze the grip at that shoulder to draw or holster. With Manual reload on, take a fresh magazine from the opposite shoulder. Simply bring it to the weapon to reload. There is no mag eject button.",14,Brushes.White);
+         basics.Margin=new Thickness(0,0,0,7);notes.Children.Add(basics);
+-        var leftHand=Text("In Left Hand Mode, move with the right stick, turn with the left and draw from the left shoulder. Vehicles, mounted guns and lockpicking keep their usual controls.",14,Brushes.White);
++        var leftHand=Text("Draw from the left shoulder. With Keep standard sticks, move with the left stick and turn with the right. Full Button Swap mirrors those controls. Vehicles, mounted guns and lockpicking keep their usual controls.",14,Brushes.White);
+         leftHand.Margin=new Thickness(0,0,0,16);notes.Children.Add(leftHand);
+         Heading(notes,"3D Cinema Game controller");
+         notes.Children.Add(Text("Cinema switches between Xbox and Steam Frame when you press a button, squeeze a trigger or move a stick on the other controller. When your Steam desktop layout is empty, the launcher temporarily selects it to avoid keyboard bindings and restores normal Steam layout selection when Cinema ends. For other Steam layouts, select Gamepad to see Xbox prompts and use B to go back.",14,Brushes.White));
+diff --git a/src/left_hand_input.hpp b/src/left_hand_input.hpp
+index d93a241..594038f 100644
+--- a/src/left_hand_input.hpp
++++ b/src/left_hand_input.hpp
+@@ -15,6 +15,9 @@ inline void mapLeftHandInput(hands::Snapshot& sample, AlphaSettings::LeftLayout
+  auto& support=sample.hands[0];auto& weapon=sample.hands[1];
+  std::swap(support,weapon);
+  if(layout==AlphaSettings::LeftLayout::Sticks){
++  // Keep the physical stick bindings while mirroring the weapon and support hands.
++  std::swap(support.stick,weapon.stick);
++  std::swap(support.click,weapon.click);
+   std::swap(support.lower,weapon.lower);
+   std::swap(support.upper,weapon.upper);
+   std::swap(support.lowerActive,weapon.lowerActive);
+diff --git a/tools/alpha-input-check.cpp b/tools/alpha-input-check.cpp
+index 94578de..41a932e 100644
+--- a/tools/alpha-input-check.cpp
++++ b/tools/alpha-input-check.cpp
+@@ -209,15 +209,18 @@ int main(int argc,char** argv){try{
+     if(swap)mapLeftHandInput(s,layout);
+     return mapper.update(s,route,{},s.tick,route==InputRoute::Combat);
+    };
+-   step();raw.hands[1].stick={0,1};raw.hands[0].stick={-1,0};
++   step();
++   const unsigned moveHand=layout==Layout::Full?1:0;
++   raw.hands[moveHand].stick={0,1};raw.hands[1-moveHand].stick={-1,0};
+    auto pad=step().pad;
+-   require(pad.sThumbLY==32767&&pad.sThumbRX==-32767&&!pad.sThumbLX&&!pad.sThumbRY,"walk right, turn left");
++   require(pad.sThumbLY==32767&&pad.sThumbRX==-32767&&!pad.sThumbLX&&!pad.sThumbRY,"movement and turning match the selected layout");
+    raw.hands[1].stick=raw.hands[0].stick={};step();raw.hands[0].trigger=1;
+    require(step().pad.bRightTrigger==255,"left shoots");raw.hands[0].trigger=0;step();
+    raw.hands[layout==Layout::Full?0:1].upper=true;require(step().pad.wButtons&XINPUT_GAMEPAD_A,"layout jump");
+    raw.hands[0].upper=raw.hands[1].upper=false;step();
+-   raw.hands[1].stick={0,1};step();route=InputRoute::Vehicle;body=BodyContext::Vehicle;
+-   require(!step().pad.sThumbRY,"held movement on vehicle entry");raw.hands[1].stick={};step();
++   raw.hands[moveHand].stick={0,1};step();route=InputRoute::Vehicle;body=BodyContext::Vehicle;
++   auto entry=step().pad;
++   require(!(moveHand?entry.sThumbRY:entry.sThumbLY),"held movement on vehicle entry");raw.hands[moveHand].stick={};step();
+    raw.hands[0].stick={-.8f,0};raw.hands[1].stick={.6f,0};pad=step().pad;
+    require(pad.sThumbLX<0&&pad.sThumbRX>0,"vehicle sticks");
+    raw.hands[0].stick=raw.hands[1].stick={};route=InputRoute::Boat;step();

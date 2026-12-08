@@ -69,3 +69,7 @@ The public tree contains the mod and launcher source. Building the packaged laun
 ## Support
 
 [![Support Cactus VR Studios on Ko-fi](assets/branding/ko-fi-support.png)](https://ko-fi.com/cactusvrstudios)
+
+## Community VR 1.3 changes
+
+[Community add-on sources, illustrated Spanish guides, and integration notes](community-vr-1.3/README.md).
