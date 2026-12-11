@@ -32,6 +32,8 @@ std::mutex lock;
 std::unordered_map<XrInstance, Instance> instances;
 std::unordered_map<XrSession, XrInstance> sessions;
 std::unordered_map<XrSession, std::shared_ptr<cinema_edge::Mask>> masks;
+struct WheelMark {std::shared_ptr<cinema_edge::Mask> texture;XrSpace view{};};
+std::unordered_map<XrSession,WheelMark> wheelMarks;
 struct CinemaHistory {
     std::array<XrCompositionLayerQuad,2> quads{};
     XrTime shown{};
@@ -127,9 +129,57 @@ XrSwapchain cinemaMask(XrSession session, const Instance& instance) {
     return mask->image(instance.next,handle,session);
 }
 
+bool steeringMark(XrSession session,const Instance& instance,const manual_climb_bridge::WorldPose& pose,XrCompositionLayerQuad& mark){
+    WheelMark resource;
+    XrInstance handle{};
+    {
+        std::lock_guard guard(lock);
+        const auto found=wheelMarks.find(session);
+        if(found==wheelMarks.end())return false;
+        resource=found->second;
+        handle=sessions.at(session);
+    }
+    if(!resource.view){
+        const auto create=resolve<PFN_xrCreateReferenceSpace>(instance,handle,"xrCreateReferenceSpace");
+        XrReferenceSpaceCreateInfo info{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+        info.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_VIEW;
+        info.poseInReferenceSpace.orientation.w=1.f;
+        if(!create||XR_FAILED(create(session,&info,&resource.view)))return false;
+        std::lock_guard guard(lock);
+        if(const auto found=wheelMarks.find(session);found!=wheelMarks.end())found->second.view=resource.view;
+    }
+    const auto texture=resource.texture->image(instance.next,handle,session);
+    if(!texture)return false;
+    mark.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT|XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
+    mark.space=resource.view;
+    mark.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
+    mark.subImage={texture,{{0,0},{cinema_edge::width,cinema_edge::height}},0};
+    mark.pose={{pose.rotation[0],pose.rotation[1],pose.rotation[2],pose.rotation[3]},
+        {pose.position.x,pose.position.y,pose.position.z}};
+    mark.size={.1734f,.0975375f};
+    return true;
+}
+
 XrResult submitFrame(XrSession session, const XrFrameEndInfo* frame) {
     const auto instance = sessionInstance(session);
     if (!instance.endFrame) return XR_ERROR_HANDLE_INVALID;
+    if(frame&&frame->layers&&frame->layerCount>0&&frame->layerCount<4&&frame->layers[0]&&
+       frame->layers[0]->type==XR_TYPE_COMPOSITION_LAYER_PROJECTION){
+        manual_climb_bridge::WorldPose wheelPose{};
+        XrCompositionLayerQuad mark{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        if(manual_climb_bridge::currentWheelIndicator(wheelPose)&&steeringMark(session,instance,wheelPose,mark)){
+            std::array<const XrCompositionLayerBaseHeader*,4> layers{};
+            std::copy_n(frame->layers,frame->layerCount,layers.begin());
+            layers[frame->layerCount]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&mark);
+            auto submission=*frame;
+            submission.layerCount=frame->layerCount+1;
+            submission.layers=layers.data();
+            const auto result=instance.endFrame(session,&submission);
+            static std::once_flag firstSteeringMark;
+            std::call_once(firstSteeringMark,[result]{trace(XR_SUCCEEDED(result)?"Physical vehicle: steering icon accepted by OpenXR.\n":"Physical vehicle: steering icon rejected by OpenXR.\n");});
+            return result;
+        }
+    }
     if (!frame || !frame->layers || frame->layerCount < 2)
         return instance.endFrame(session,frame);
     for (uint32_t i=0; i+1<frame->layerCount; ++i) {
@@ -316,6 +366,13 @@ XrResult XRAPI_CALL createSession(XrInstance handle,const XrSessionCreateInfo* i
     if (XR_SUCCEEDED(result)) {
         std::lock_guard guard(lock);
         sessions.emplace(*session,handle);
+        if(info)for(auto* item=static_cast<const XrBaseInStructure*>(info->next);item;item=item->next){
+            if(item->type!=XR_TYPE_GRAPHICS_BINDING_D3D12_KHR)continue;
+            const auto* graphics=reinterpret_cast<const XrGraphicsBindingD3D12KHR*>(item);
+            if(graphics->device&&graphics->queue)
+                wheelMarks.emplace(*session,WheelMark{std::make_shared<cinema_edge::Mask>(graphics->device,graphics->queue,true),{}});
+            break;
+        }
 #ifndef THIEF_INTEGRATED_CINEMA_EDGE
         if (instance.pimax && info) {
             for (auto* item=static_cast<const XrBaseInStructure*>(info->next); item; item=item->next) {
@@ -338,6 +395,7 @@ XrResult XRAPI_CALL destroySession(XrSession session) {
     if (XR_SUCCEEDED(result)) {
         std::lock_guard guard(lock);
         masks.erase(session);
+        wheelMarks.erase(session);
         cinemaHistory.erase(session);
         sessions.erase(session);
     }
@@ -358,6 +416,7 @@ XrResult XRAPI_CALL destroyInstance(XrInstance handle) {
         std::erase_if(sessions,[handle](const auto& entry){
             if (entry.second!=handle) return false;
             masks.erase(entry.first);
+            wheelMarks.erase(entry.first);
             cinemaHistory.erase(entry.first);
             return true;
         });

@@ -6,29 +6,45 @@ The unified launcher can start either campaign. The current patch adds cross-bod
 
 **Original project and credit.** KHARVOX THIEF was created by Cactus and published by CactusVRStudios. Thanks to Cactus and the upstream contributors for the VR mod and for inviting community testing. This is a community contribution. Official upstream releases and integration decisions remain with the maintainers. [Original KHARVOX THIEF repository](https://github.com/CactusVRStudios/KHARVOX-THIEF)
 
-## What changed
+## Shaak4 community fork
 
-- Optional gesture climbing in Full VR, with native character animations. Adds continuous lateral travel, deliberate transfers, grip confirmation, climbing down and a push to climb over a ledge.
-- Two-arm jumps from standing, running and sliding. Adds sideways impulse with a fixed, headset-relative direction and diagonal input from a planted piton.
-- Physical bar swing and release to jump. Physical swimming strokes and a two-grip reach to request the game’s water exit. Hand-over-hand pulls for an attached ground rope.
-- A left-handed layout that keeps standard movement and turning sticks. The original full-swap layout remains available.
-- Camera attachment adjustments for swimming, crouching and traversal. A Pimax pause guard defers menu-image copies while headset input is unavailable.
-- Cinema support includes stereo submission on Pimax, feathered edges and menu pointer size compensation. The local test build also exercised earlier full-body and Frame Generation recovery changes. Their complete 1.3 integration depends on the matching base release.
+KHARVOX THIEF was created by **CactusVRStudios**. Thanks to Cactus and the upstream contributors for building the mod and making the source available. This fork adds optional VR controls and targeted compatibility changes for *UNCHARTED: Legacy of Thieves Collection*. [Original project](https://github.com/CactusVRStudios/KHARVOX-THIEF)
 
-- Backports Cactus's [v1.4 attic toy-pistol fix](https://github.com/CactusVRStudios/KHARVOX-THIEF/releases/tag/v1.4). The toy pistol uses the game's native reload and cocking behavior.
-- Ledge shooting preserves the support hand’s native grip, follows the weapon hand, and uses the rendered muzzle for the projectile ray when available. It retains the original aim trigger and corrects handedness when a sidearm is drawn again.
-- The sidearm gesture is across the torso, with no added holster model. The long-gun gesture is behind the weapon-side shoulder. Weapons and the rifle strap are hidden during the holstering animation.
+The changes below are in the [community 1.3 branch](https://github.com/Shaak4/KHARVOX-THIEF/tree/community-vr-1.3). The unified launcher targets both *A Thief’s End* and *The Lost Legacy*. Choose **Full VR** and enable **Escalada por gestos (experimental)** for gesture traversal and motion steering. The [community 1.4 source branch](https://github.com/Shaak4/KHARVOX-THIEF/tree/community-vr-1.4) is a separate port. The latest 1.3 features listed here have yet to be verified on 1.4.
 
-The final play configuration uses the game’s own dive and duel buttons. Experimental free-arm climbing and shadow comparisons were separate tests. The shadow flicker remains unresolved.
+### Movement and traversal
 
-## The Lost Legacy
+- **Climbing.** Use the grip buttons to hold a ledge. Gesture left or right to traverse and return the hand to center or press grip to stop. Reach and make a deliberate impulse for transfers. Supports climbing down and a downward arm push to climb over a final ledge. The game supplies the character animations.
+- **Jumping.** Lift both arms from standing, running or sliding. Lateral impulse gestures use a headset-relative direction, and a planted climbing piton supports diagonal jumps. Pimax uses a more deliberate jump threshold.
+- **Bar swings.** Hold the grips, swing with physical motion and release to request a jump when the swing qualifies.
+- **Grappling rope.** Climb by reaching higher, squeezing the grip and pulling down. Reach lower and move the gripping hand up to descend. Alternate hands to continue. Ground rope pulls use a separate hand-over-hand gesture.
+- **Swimming.** Breaststroke motions supply forward input. Look down to dive, ahead to swim forward or up to surface while stroking. Use both grips and reach toward an edge to request the game's water-exit animation. Manual controls remain available.
+- **Head and body alignment.** Camera corrections cover swimming, shallow-water walking, crouching, jumps, ledge catches, climb-up and swing animations. The crouch-to-stand transition releases the head correction gradually.
 
-- The dedicated launcher starts Chloe’s campaign directly. Select **Full VR** and enable **Escalada por gestos (experimental)** to activate the gesture controls.
-- The port routes climbing, two-arm jumping, bar swing, swimming, water exit and ground-rope pulls through The Lost Legacy’s controller path. The game’s animations and diving controls still apply.
-- In Full VR with a left-handed layout, Chloe's pistol retains the drawn left-hand attachment and the initial palm and weapon pose when the right hand takes support. The tester confirmed in the headset that the pistol remained visible, could fire and sat in the hands. The holster gesture is unchanged.
-- The head anchor also covers walking in shallow water, which the game reports as a separate movement mode. Package verification passed. This camera change still needs headset confirmation.
-- Stereo cinematics can reuse the most recent stereo pair for up to 45 ms when a renderable frame arrives without layers. This targets short gaps seen in the OpenXR logs. In-headset confirmation is pending.
-- Package and game-version verification passed for both campaigns. Simulated input checks passed for the two-arm jump, swimming strokes and the request to exit the water. A simulated OpenXR check confirmed that short cinema gaps are filled and that expired or hidden frames stay empty. Piton transfers, bar swing and rope pulls still need scene-by-scene headset testing.
+### Driving
+
+- **Free arms and native grip.** Arms track independently when free. Press either grip while driving to put that hand into the original steering animation. Release it to restore arm tracking.
+- **Physical steering.** Tilt one controller or rotate both hands together. The grip captures the neutral angle. A dead zone, smoothing and progressive response limit unintended steering. *A Thief’s End* also applies the requested axis at the final controller publish point.
+- **Stick priority.** The stick can steer at any time and restores the original two-hand driving pose while active.
+- **Direction indicator.** A small steering-wheel graphic sits low in the headset view and rotates with the hands. Both grips must be held. It hides when a grip is released or when the stick takes over. The public source draws an original wheel graphic in code.
+
+### Weapons, interactions and stealth
+
+- **Left-handed layout.** Keep standard stick placement while using the left hand for the weapon, or choose the full swap. Chloe’s left-handed pistol keeps its original palm, finger and weapon alignment when the right hand supports it. The left-hand attachment is repaired during the weapon update if needed.
+- **Holstering and fast switching.** Reach across the torso for the sidearm, on the right side for left-handed play and the left side for right-handed play. Long guns remain behind the weapon-side shoulder. Compatible draws and direct slot changes use the faster native selection path. The weapon and supported rifle strap are hidden during the holstering animation.
+- **Ledge combat.** Aim and fire with the tracked weapon hand while hanging. The other hand retains its native grip. The firing path uses the rendered muzzle when available and corrects handedness when redrawing a sidearm. Automatic sidearm reload is limited to the ledge context.
+- **Attic toy pistol.** Includes Cactus's native toy-pistol reload and cocking fix backported from [upstream v1.4](https://github.com/CactusVRStudios/KHARVOX-THIEF/releases/tag/v1.4).
+- **Interaction prompts.** Gameplay and combat prompts that use the keyboard `E` symbol for the standard interact action display the mapped VR face button when a supported controller profile is active. The community base also includes headset-centered interaction queries and HUD projection. Missing prompts in particular 6DoF scenes remain under investigation.
+- **Tall-grass stealth.** The add-on checks the live crouch state and the game’s grass predicate before preserving visual concealment. Brief loss of the grass signal can be bridged at a stationary position with previously confirmed contact. Automatic room-scale locomotion is suppressed while crouched in confirmed grass, so headset movement cannot quietly relocate the player. Stick locomotion is available. Standing removes grass concealment and normal visual detection can resume.
+- **Detection scope.** *A Thief’s End* also filters the guard-knowledge visual stimulus for a covered player. This extra path is specific to *A Thief’s End*. Hearing and scripted alerts retain native behavior.
+
+### Cinematics, compatibility and source
+
+- Stereo cinemas on Pimax, feathered edges with menu pointer compensation, and a pause guard for temporary loss of headset input. *The Lost Legacy* can briefly reuse a recent stereo cinema pair when OpenXR returns a renderable frame with no layers.
+- The unified launcher includes both campaigns in one configuration. The matching 1.3 base contains the full-body and Frame Generation recovery work described in the community notes.
+- Native duel controls remain in use. Experimental free-arm climbing and shadow comparisons were separate tests. Shadow flicker remains unresolved.
+
+The user confirmed the tall-grass concealment, its standing behavior and Chloe’s left-handed pistol alignment in headset. The driving input and indicator have runtime log evidence. The public package’s gesture timing, road handling, rope descent and the newest indicator placement still need scene-by-scene headset testing. The repository provides source and integration instructions. [Spanish control guides and build notes](https://github.com/Shaak4/KHARVOX-THIEF/tree/community-vr-1.3/community-vr-1.3)
 
 ## Files and testing
 

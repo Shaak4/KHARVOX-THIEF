@@ -41,8 +41,13 @@ En el lanzador unificado, selecciona **Full VR** y elige **Start Uncharted 4** o
 ## Barras, cuerdas y agua
 
 - **Barra o tronco horizontal.** Mantén los grips, bombea hacia delante y atrás con los brazos y suéltalos cuando tengas impulso para pedir el salto. Los controles originales siguen disponibles en las barras compatibles.
-- **Cuerda suspendida.** Mantén un grip y usa el stick hacia delante y atrás para balancearte. Con los grips sueltos el stick vertical permite subir o bajar cuando el tramo lo admite.
+- **Cuerda suspendida.** Mantén un grip y usa el stick hacia delante y atrás para balancearte. Para subir a mano, agarra más arriba y tira hacia abajo. Para bajar, agarra más abajo y lleva esa mano hacia arriba. Alterna los agarres. El stick vertical sigue disponible en los tramos compatibles.
 - **Cuerda anclada a un objeto desde tierra.** Alterna agarres y tirones hacia ti mientras la cuerda está enganchada.
-- **Natación.** Haz brazadas hacia atrás para avanzar. Cerca de un borde, aprieta ambos grips y eleva los brazos para pedir que el personaje salga del agua. El buceo usa los botones del juego.
+- **Natación.** Haz brazadas hacia atrás para avanzar. Cerca de un borde, aprieta ambos grips y eleva los brazos para pedir que el personaje salga del agua. Mientras braceas, mira abajo para bucear, al frente para avanzar o arriba para subir a la superficie. Los botones nativos siguen disponibles.
 
 El juego conserva las animaciones de travesía y decide en qué superficies, salientes y situaciones permite cada acción. La recarga automática en cornisa está integrada y compilada. Queda por confirmar en el visor que termina de cargar el arma en una escena real.
+
+## Coche y sigilo
+
+- **Coche.** Aprieta un grip para usar la animación original de esa mano. Inclina un mando o gira ambos como un volante. El stick tiene prioridad y devuelve las dos manos a la pose de conducción. Con ambos grips y giro físico aparece el indicador en la parte baja del visor. Suelta un grip o usa el stick para ocultarlo.
+- **Hierba alta.** Agáchate para usar el ocultamiento. Puedes avanzar con el stick. Al levantarte, los guardias pueden volver a verte. La comprobación de visión y el oído se procesan por rutas distintas.

@@ -40,6 +40,7 @@ class Mask {
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
     std::vector<XrSwapchainImageD3D12KHR> images;
     uint32_t index{};
+    bool steeringMark{};
 
     template<class T> static T proc(PFN_xrGetInstanceProcAddr next, XrInstance instance, const char* name) {
         PFN_xrVoidFunction function{};
@@ -94,9 +95,20 @@ class Mask {
         const D3D12_RANGE noRead{};
         if (FAILED(upload->Map(0,&noRead,reinterpret_cast<void**>(&pixels)))) return false;
         std::memset(pixels,0,static_cast<size_t>(bytes));
-        for (UINT y=0;y<height;++y)
-            for (UINT x=0;x<width;++x)
-                pixels[footprint.Offset+y*footprint.Footprint.RowPitch+4*x+3]=opacity((x+.5f)/width,(y+.5f)/height);
+        if(steeringMark){
+            for(UINT y=0;y<height;++y)for(UINT x=0;x<width;++x){
+                const float dx=float(x)-(width-1)*.5f,dy=float(y)-(height-1)*.5f;
+                const float radius=std::hypot(dx,dy);
+                const float ring=std::abs(radius-43.f);
+                const float horizontal=std::hypot(std::max(std::abs(dx)-41.f,0.f),dy);
+                const float lower=std::hypot(dx,dy-std::clamp(dy,0.f,41.f));
+                const float edge=std::min({ring-3.5f,horizontal-2.5f,lower-2.5f,radius-8.f});
+                auto* p=pixels+footprint.Offset+y*footprint.Footprint.RowPitch+4*x;
+                p[0]=p[1]=p[2]=223;
+                p[3]=static_cast<unsigned char>(std::lround(240.f*std::clamp(.5f-edge,0.f,1.f)));
+            }
+        }else for(UINT y=0;y<height;++y)for(UINT x=0;x<width;++x)
+            pixels[footprint.Offset+y*footprint.Footprint.RowPitch+4*x+3]=opacity((x+.5f)/width,(y+.5f)/height);
         upload->Unmap(0,nullptr);
         XrSwapchainImageAcquireInfo acquisition{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         if (XR_FAILED(acquire(swap,&acquisition,&index)) || index>=images.size()) return false;
@@ -124,7 +136,7 @@ class Mask {
     }
 
 public:
-    Mask(ID3D12Device* d, ID3D12CommandQueue* q) : device(d), queue(q) {}
+    Mask(ID3D12Device* d, ID3D12CommandQueue* q,bool needle=false) : device(d), queue(q),steeringMark(needle) {}
 
     XrSwapchain image(PFN_xrGetInstanceProcAddr next, XrInstance instance, XrSession session) {
         if (state==State::New && !initialize(next,instance,session)) state=State::Unavailable;

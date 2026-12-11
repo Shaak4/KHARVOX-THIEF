@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include <Xinput.h>
+#include <cstdio>
 #include <safetyhook.hpp>
 #include "manual_climb_gesture.hpp"
 #include "ground_arm_jump.hpp"
@@ -76,10 +77,10 @@ void captureContactPoints(safetyhook::Context64& context){
     std::memcpy(&nativeContactPoints[1],reinterpret_cast<const void*>(context.rbp-0x59),sizeof(Vector));
     nativeContactPointsValid=true;
 }
+#endif
 float distanceTo(Vector a,Vector b){
     return std::hypot(a.x-b.x,a.y-b.y,a.z-b.z);
 }
-#endif
 using ConvertGrip=bool(*)(const std::byte*,bool,WorldPose*);
 using RigLock=int(*)(void*);
 using RigFresh=bool(*)();
@@ -166,7 +167,6 @@ void bypassToyManualCocking(safetyhook::Context64& context){
     if(context.rcx&&atticToyGun(readActiveWeapon(reinterpret_cast<const std::byte*>(context.rcx))))
         context.rip=reinterpret_cast<uintptr_t>(retainOriginalCocking);
 }
-#ifdef THIEF_MANUAL_CLIMB_FREE_ARMS
 struct GripRotation {float x,y,z,w;};
 GripRotation multiply(GripRotation a,GripRotation b){
     return {a.w*b.x+a.x*b.w+a.y*b.z-a.z*b.y,
@@ -174,7 +174,7 @@ GripRotation multiply(GripRotation a,GripRotation b){
         a.w*b.z+a.x*b.y-a.y*b.x+a.z*b.w,
         a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z};
 }
-bool animatedGrip(const std::byte* player,unsigned hand,Vector locator,WorldPose& grip){
+bool animatedGrip(const std::byte* player,unsigned hand,Vector locator,WorldPose& grip,bool checkReach=true){
     const auto anim=get<uintptr_t>(player,0x40);
     uintptr_t skeleton{},names{},poses{},aux{};
     unsigned count{};
@@ -200,7 +200,7 @@ bool animatedGrip(const std::byte* player,unsigned hand,Vector locator,WorldPose
     JointPose wrist{};
     if(joint>=count||!poses||(aux&&(!readNative(anim+0x70+(joint/64)*8,bits)||
        !(bits&(uint64_t(1)<<(joint%64)))))||!readNative(poses+joint*32,wrist)||
-       !(distanceTo(wrist.position,locator)<.22f))return false;
+       (checkReach&&!(distanceTo(wrist.position,locator)<.22f)))return false;
     const auto q=wrist.rotation;
     const float norm=q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w;
     if(!std::isfinite(norm)||std::abs(norm-1.f)>.04f)return false;
@@ -223,7 +223,6 @@ bool animatedGrip(const std::byte* player,unsigned hand,Vector locator,WorldPose
         {wrist.position.x-offset.x,wrist.position.y-offset.y,wrist.position.z-offset.z}};
     return true;
 }
-#endif
 
 Vector edgePoint(const EdgeContact& edge,const WorldPose& world,float extraSpan) {
     // Rotate the horizontal contact axis using the native locator rotation.
@@ -585,7 +584,8 @@ void finishArmedLedgeShot(safetyhook::Context64& context){
 }
 
 void allowArmedLedgeArm(safetyhook::Context& context){
-    if(armedLedge(reinterpret_cast<const std::byte*>(context.rbp)+0x5c0))
+    const auto* player=reinterpret_cast<const std::byte*>(context.rbp)+0x5c0;
+    if(armedLedge(player)||!std::strcmp(reinterpret_cast<const char*>(player+0xd4),".?AVDrive@Player@@"))
         context.rip=nativeBase+armTrackedPass;
 }
 void publishClimbArmTargets(safetyhook::Context& context,const WorldPose (&targets)[2],
@@ -598,19 +598,28 @@ void publishClimbArmTargets(safetyhook::Context& context,const WorldPose (&targe
     context.rax=(context.rax&~uintptr_t(0xff))|1;
 }
 
+void keepNativeDrivingGrips(const std::byte* player,bool (&tracked)[2]);
+
 void writeArmedLedgeTarget(safetyhook::Context& context){
     auto* frame=reinterpret_cast<std::byte*>(context.rbp);
-    if(!armedLedge(frame+0x5c0))return;
+    const bool driving=!std::strcmp(reinterpret_cast<const char*>(frame+0x5c0+0xd4),".?AVDrive@Player@@");
+    if(!driving&&!armedLedge(frame+0x5c0))return;
     TrackingBuffer tracking;
-    if(!armedLedgeTracking(tracking)||enterRig(rigLock)!=0)return;
+    if(driving){
+        if(readTracking(&tracking)!=&tracking||get<uint8_t>(tracking.bytes,0x118)!=1)return;
+        const auto now=GetTickCount64(),tick=get<uint64_t>(tracking.bytes,0xf8);
+        if(!tick||now<tick||now-tick>100)return;
+    }else if(!armedLedgeTracking(tracking))return;
+    if(enterRig(rigLock)!=0)return;
     WorldPose targets[2]{},head{{0,0,0,1},{}};
     bool tracked[2]{};
     const auto hand=armedLedgeHand();
     if(isRigFresh()){
         head.position=get<Vector>(reinterpret_cast<const std::byte*>(nativeBase),cameraPosition);
         tracked[hand]=convertGrip(tracking.bytes+hand*0x78,false,&targets[hand]);
+        if(driving)tracked[1-hand]=convertGrip(tracking.bytes+(1-hand)*0x78,false,&targets[1-hand]);
         WorldPose aim{};
-        if(tracked[hand]&&convertGrip(tracking.bytes+hand*0x78,true,&aim)){
+        if(!driving&&tracked[hand]&&convertGrip(tracking.bytes+hand*0x78,true,&aim)){
             std::memcpy(targets[hand].rotation,aim.rotation,sizeof(aim.rotation));
             const auto weapon=readActiveWeapon?readActiveWeapon(frame+0x5c0):0;
             auto direction=aimForward(aim);
@@ -623,7 +632,8 @@ void writeArmedLedgeTarget(safetyhook::Context& context){
         }
     }
     leaveRig(rigLock);
-    if(!tracked[hand])return;
+    if(driving)keepNativeDrivingGrips(frame+0x5c0,tracked);
+    if(!tracked[hand]&&(!driving||!tracked[1-hand]))return;
     publishClimbArmTargets(context,targets,head,tracked);
 }
 bool armOwner(const std::byte* player,const ArmAnchors& anchors,uint64_t now) {
@@ -960,6 +970,18 @@ void applyPhysicalSwimming(safetyhook::Context64& context){
     }else if(motion==Motion::Forward&&!nativeStick){
         pad->sThumbLX=0;
         pad->sThumbLY=28000;
+        if(!manual&&enterRig(rigLock)==0){
+            WorldPose gaze{};
+            const bool fresh=isRigFresh();
+            if(fresh){
+                const auto rotation=get<Rotation>(reinterpret_cast<const std::byte*>(nativeBase),cameraRotation);
+                std::memcpy(gaze.rotation,&rotation,sizeof(gaze.rotation));
+            }
+            leaveRig(rigLock);
+            const float pitch=aimForward(gaze).y;
+            if(fresh&&pitch<-.30f)pad->wButtons|=XINPUT_GAMEPAD_B;
+            if(fresh&&submerged&&pitch>.30f)pad->wButtons|=XINPUT_GAMEPAD_A;
+        }
     }
 }
 
@@ -1047,8 +1069,432 @@ bool applyArmedLedgeControls(const std::byte* player,XINPUT_GAMEPAD* pad,bool ga
     return true;
 }
 
+struct PhysicalVehicleRope {
+    uintptr_t owner{};
+    uint32_t generation{};
+    uint64_t session{},epoch{},until{};
+    std::array<float,2> high{};
+    std::array<bool,2> held{};
+    int pulling=-1;
+    int direction{},stroke{};
+};
+PhysicalVehicleRope vehicleRope;
+std::atomic<uint64_t> ropeStrokeUntil{};
+
+struct DrivingWheel {
+    uintptr_t owner{};
+    uint32_t generation{};
+    uint64_t session{},epoch{},tick{};
+    float turn{};
+    float pairNeutral{},pairInitial{};
+    bool pairReady{},stickSteering{},overrideAxis{};
+    SHORT outputAxis{};
+    uint64_t stickUntil{};
+    bool markerGripped{};
+    float markerTilt{};
+    struct Grip {bool attached{},steeringReady{};GripRotation neutral{};float initialTurn{};uint64_t lastTracked{};};
+    std::array<Grip,2> grips{};
+};
+std::mutex wheelMutex;
+DrivingWheel wheel;
+
+void keepNativeDrivingGrips(const std::byte* player,bool (&tracked)[2]){
+    std::lock_guard guard(wheelMutex);
+    const auto now=GetTickCount64();
+    if(wheel.owner!=get<uintptr_t>(player,0x68)||wheel.generation!=get<uint32_t>(player,0x70)||
+       !wheel.tick||now<wheel.tick||now-wheel.tick>100)return;
+    // Per-hand IK only drives tracked arms. The grabbed hand retains the
+    // game's driven wrist, arm and fingers at the actual steering wheel.
+    for(unsigned h=0;h<2;++h)if(wheel.stickSteering||wheel.grips[h].attached)tracked[h]=false;
+}
+
+bool currentWheelIndicator(WorldPose& pose){
+    DrivingWheel sample;
+    {std::lock_guard guard(wheelMutex);sample=wheel;}
+    const auto now=GetTickCount64();
+    if(!sample.owner||!sample.markerGripped||sample.stickSteering||
+       !sample.tick||now<sample.tick||now-sample.tick>100)return false;
+    const float half=sample.markerTilt*.5f;
+    pose={{0,0,std::sin(half),std::cos(half)},{0,-.37f,-.78f}};
+    return true;
+}
+
+void steerPhysicalWheel(const std::byte* player,const TrackingBuffer& sample,XINPUT_GAMEPAD& pad){
+    std::lock_guard guard(wheelMutex);
+    const auto owner=get<uintptr_t>(player,0x68),session=get<uint64_t>(sample.bytes,0x108),epoch=get<uint64_t>(sample.bytes,0x110);
+    const auto generation=get<uint32_t>(player,0x70);
+    if(owner!=wheel.owner||generation!=wheel.generation||session!=wheel.session||epoch!=wheel.epoch)
+        wheel={owner,generation,session,epoch};
+    const auto previousTick=wheel.tick;
+    wheel.tick=get<uint64_t>(sample.bytes,0xf8);
+    if(previousTick&&wheel.tick<previousTick)return;
+    const float dt=previousTick?std::min(float(wheel.tick-previousTick)*.001f,.05f):0.f;
+    auto stick=pad.sThumbLX;
+    const float rawStick=get<float>(sample.bytes,0x44);
+    if(std::abs(int(stick))<=3500&&get<uint8_t>(sample.bytes,0x58)==1&&std::isfinite(rawStick)&&std::abs(rawStick)>.18f)
+        stick=SHORT(std::copysign(std::clamp((std::abs(rawStick)-.18f)/.82f,0.f,1.f),rawStick)*32767.f);
+    if(std::abs(int(stick))>3500||(get<uint8_t>(sample.bytes,0x58)==1&&std::isfinite(rawStick)&&std::abs(rawStick)>.20f))
+        wheel.stickUntil=wheel.tick+260;
+    wheel.stickSteering=wheel.tick<wheel.stickUntil;
+    float sum{};unsigned count{};
+    for(unsigned h=0;h<2;++h){
+        auto& grip=wheel.grips[h];
+        const auto* controller=sample.bytes+h*0x78;
+        if(get<uint8_t>(controller,0x58)!=1){
+            if(!grip.lastTracked||wheel.tick<grip.lastTracked||wheel.tick-grip.lastTracked>200)grip={};
+            continue;
+        }
+        grip.lastTracked=wheel.tick;
+        const bool down=gripPressed(controller,grip.attached);
+        if(!down){grip={};continue;}
+        if(!grip.attached){
+            grip.attached=true;
+            trace(h==0?"Physical vehicle: left grip using native wheel animation.\n":"Physical vehicle: right grip using native wheel animation.\n");
+        }
+        const auto q=get<GripRotation>(controller,0);
+        const float norm=q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w;
+        if(!std::isfinite(norm)||std::abs(norm-1.f)>.04f)continue;
+        if(!grip.steeringReady){
+            grip.neutral=q;
+            grip.initialTurn=wheel.turn;
+            grip.steeringReady=true;
+        }
+        const auto& neutral=grip.neutral;
+        const auto rotation=multiply({-neutral.x,-neutral.y,-neutral.z,neutral.w},q);
+        // Twist around the controller's neutral pointing axis. Translation,
+        // pitch and body/vehicle heading do not contribute to steering.
+        if(std::hypot(rotation.z,rotation.w)<.25f)continue;
+        const float roll=std::remainder(2.f*std::atan2(rotation.z,rotation.w),6.2831853f);
+        sum+=grip.initialTurn-roll;
+        ++count;
+    }
+    const bool paired=wheel.grips[0].attached&&wheel.grips[1].attached&&
+        wheel.grips[0].lastTracked==wheel.tick&&wheel.grips[1].lastTracked==wheel.tick;
+    const bool wasMarkerGripped=wheel.markerGripped;
+    const bool markerGripped=!wheel.stickSteering&&wheel.grips[0].attached&&wheel.grips[1].attached;
+    if(paired){
+        const auto d=get<Vector>(sample.bytes+0x78,0x10),s=get<Vector>(sample.bytes,0x10);
+        const float dx=d.x-s.x,dy=d.y-s.y;
+        if(std::isfinite(dx)&&std::isfinite(dy)&&std::hypot(dx,dy)>.14f){
+            const float angle=std::atan2(dy,dx);
+            if(!wheel.pairReady){wheel.pairReady=true;wheel.pairNeutral=angle;wheel.pairInitial=wheel.turn;}
+            const float pairTurn=wheel.pairInitial-std::remainder(angle-wheel.pairNeutral,6.2831853f);
+            wheel.markerTilt=std::clamp(-pairTurn,-1.30f,1.30f);
+            sum=count?.25f*sum/float(count)+.75f*pairTurn:pairTurn;
+            count=1;
+        }else wheel.pairReady=false;
+    }else wheel.pairReady=false;
+    if(!wheel.pairReady)wheel.markerTilt=std::clamp(-wheel.turn,-1.30f,1.30f);
+    wheel.markerGripped=markerGripped;
+    if(wasMarkerGripped!=markerGripped){
+        if(markerGripped)trace("Physical vehicle: indicator shown for two-hand grip.\n");
+        else trace(wheel.stickSteering?"Physical vehicle: indicator hidden by stick steering.\n":
+            "Physical vehicle: indicator hidden after grip release or tracking loss.\n");
+    }
+    constexpr float maxTilt=.78f,deadzone=.045f;
+    if(count){
+        const float desired=std::clamp(sum/float(count),-maxTilt,maxTilt);
+        wheel.turn=std::lerp(wheel.turn,desired,1.f-std::exp(-dt/.065f));
+    }
+    wheel.overrideAxis=!wheel.stickSteering&&(wheel.grips[0].attached||wheel.grips[1].attached);
+    if(wheel.overrideAxis){
+        const float magnitude=std::clamp((std::abs(wheel.turn)-deadzone)/(maxTilt-deadzone),0.f,1.f);
+        const float response=magnitude*(.55f+.45f*magnitude);
+        pad.sThumbLX=SHORT(std::copysign(response,wheel.turn)*32767.f);
+    }else{wheel.turn=0.f;pad.sThumbLX=stick;}
+    wheel.outputAxis=pad.sThumbLX;
+    static uint64_t next{};
+    if(wheel.tick>=next&&(wheel.overrideAxis||wheel.stickSteering)){
+        next=wheel.tick+1500;
+        char report[128]{};
+        std::snprintf(report,sizeof(report),"Physical vehicle: steering source=%s axis=%d paired=%d.\n",
+            wheel.stickSteering?"stick":"motion",int(wheel.outputAxis),wheel.pairReady);
+        trace(report);
+    }
+}
+
+void commitWheelAxis(safetyhook::Context& context){
+    const auto* player=reinterpret_cast<const std::byte*>(context.rbp+0x2f0);
+    if(!context.rbx||std::strcmp(reinterpret_cast<const char*>(player+0xd4),".?AVDrive@Player@@"))return;
+    std::lock_guard guard(wheelMutex);
+    const auto now=GetTickCount64();
+    if(!wheel.owner||wheel.owner!=get<uintptr_t>(player,0x68)||wheel.generation!=get<uint32_t>(player,0x70)||
+       now<wheel.tick||now-wheel.tick>100||(!wheel.overrideAxis&&!wheel.stickSteering))return;
+    reinterpret_cast<XINPUT_GAMEPAD*>(context.rbx)->sThumbLX=wheel.outputAxis;
+}
+
+bool applyVehicleAndRope(const std::byte* player,XINPUT_GAMEPAD* pad,bool gameplay){
+    if(!player||!pad||!gameplay){vehicleRope={};ropeStrokeUntil=0;std::lock_guard guard(wheelMutex);wheel={};return false;}
+    const auto* state=reinterpret_cast<const char*>(player+0xd4);
+    const bool driving=!std::strcmp(state,".?AVDrive@Player@@");
+    const bool rope=!std::strcmp(state,".?AVFreeRope@Player@@")||!std::strcmp(state,".?AVWallRope@Player@@");
+    if(!driving){std::lock_guard guard(wheelMutex);if(wheel.owner)wheel={};}
+    TrackingBuffer sample;
+    if((!driving&&!rope)||readTracking(&sample)!=&sample||get<uint8_t>(sample.bytes,0x118)!=1){vehicleRope={};ropeStrokeUntil=0;return false;}
+    const auto* left=sample.bytes;
+    const auto* right=left+0x78;
+    const auto owner=get<uintptr_t>(player,0x68);
+    const auto generation=get<uint32_t>(player,0x70);
+    const auto session=get<uint64_t>(left,0x108),epoch=get<uint64_t>(left,0x110),tick=get<uint64_t>(left,0xf8);
+    const auto now=GetTickCount64();
+    if(!owner||!session||!tick||now<tick||now-tick>95){vehicleRope={};ropeStrokeUntil=0;return false;}
+    if(driving){
+        vehicleRope={};ropeStrokeUntil=0;
+        steerPhysicalWheel(player,sample,*pad);
+        return true;
+    }
+    if(!owner||!session||get<uint8_t>(left,0x58)!=1||get<uint8_t>(right,0x58)!=1){vehicleRope={};ropeStrokeUntil=0;return false;}
+    auto& control=vehicleRope;
+    if(owner!=control.owner||generation!=control.generation||session!=control.session||epoch!=control.epoch)
+        control={owner,generation,session,epoch};
+    const std::array<float,2> heights{get<float>(left,0x14),get<float>(right,0x14)};
+    const std::array<bool,2> grips{gripPressed(left,control.held[0]),gripPressed(right,control.held[1])};
+    if(!std::isfinite(heights[0])||!std::isfinite(heights[1])){vehicleRope={};ropeStrokeUntil=0;return false;}
+    for(unsigned h=0;h<2;++h)if(grips[h]&&!control.held[h]){
+        const auto relativeHeight=heights[h]-heights[1-h];
+        if(std::abs(relativeHeight)>=.055f){
+            control.high[h]=heights[h];control.pulling=static_cast<int>(h);
+            control.direction=relativeHeight>0.f?1:-1;
+        }
+    }
+    if(control.pulling>=0){
+        const auto hand=control.pulling;
+        if(!grips[hand])control.pulling=-1;
+        else if((control.high[hand]-heights[hand])*control.direction>=.12f){
+            control.pulling=-1;control.until=tick+220;control.stroke=control.direction;
+            trace(control.stroke>0?"Physical rope: upward stroke accepted.\n":"Physical rope: downward stroke accepted.\n");
+        }
+    }
+    if(!grips[0]&&!grips[1])control.until=0;
+    ropeStrokeUntil=control.until;
+    if(tick<control.until){pad->sThumbLX=0;pad->sThumbLY=SHORT(control.stroke*28000);}
+    control.held=grips;
+    return true;
+}
+
+void requestPhysicalRopeClimb(safetyhook::Context& context){
+    const auto until=ropeStrokeUntil.load(std::memory_order_relaxed),now=GetTickCount64();
+    if(now>=until||until-now>220)return;
+    context.rbx=(context.rbx&~uintptr_t(0xff))|1;
+    context.rdi&=~uintptr_t(0xff);
+}
+
+struct StealthPostureSample {
+    uintptr_t owner{};
+    uint64_t tick{};
+    uint32_t generation{},mode{},cover{},request{};
+    bool crouched{},low{};
+    Vector root{};
+};
+std::mutex stealthAuditMutex;
+StealthPostureSample stealthAudit;
+safetyhook::InlineHook visionAuditHook,standingGrassHook;
+safetyhook::MidHook grassQueryAuditHook,grassVisionHook,grassRoomscaleHook,grassVisionStimulusHook;
+uintptr_t grassStimulusReturn{};
+struct GrassQuerySample {uintptr_t actor{};uint64_t tick{};bool inGrass{};uint8_t gate{},previous{};};
+GrassQuerySample grassAudit;
+struct GrassContactAnchor {uintptr_t owner{};uint32_t generation{};Vector root{};};
+GrassContactAnchor grassContact;
+
+bool requireCrouchForGrassCover(uintptr_t controller){
+    const bool native=standingGrassHook.call<bool>(controller);
+    if(!native)return false;
+    StealthPostureSample posture;
+    {
+        std::lock_guard guard(stealthAuditMutex);
+        posture=stealthAudit;
+    }
+    const auto now=GetTickCount64();
+    if(!posture.owner||posture.crouched||posture.request||now<posture.tick||now-posture.tick>100)return native;
+    uintptr_t actor{},controllerOwner{},state{},vtable{};
+    uint32_t generation{},request{};
+    const auto image=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    if(!readNative(posture.owner+8,actor)||!actor||!readNative(actor+0xbc,generation)||generation!=posture.generation||
+       !readNative(controller+0x108,controllerOwner)||controllerOwner!=actor||
+       !readNative(controller+0x120,request)||request!=0||
+       !readNative(actor+(lostLegacyProcess?0x4a70:0x4740),state)||!readNative(state,vtable))return native;
+    const bool standing=vtable==image+(lostLegacyProcess?0x2a30780:0x28e3368)||
+        vtable==image+(lostLegacyProcess?0x2a27780:0x28da3f8);
+    if(!standing)return native;
+    static std::atomic<uint64_t> next{};
+    auto due=next.load(std::memory_order_relaxed);
+    if(now>=due&&next.compare_exchange_strong(due,now+2000,std::memory_order_relaxed))
+        trace("Stealth vision: native grass concealment declined for the standing player.\n");
+    return false;
+}
+
+void keepGrassRoomscaleStill(safetyhook::Context& context){
+    // At this branch R12B identifies real locomotion input. Leave such
+    // input alone and suppress only the optional HMD-to-stick command.
+    if(context.r12&0xff)return;
+    const auto now=GetTickCount64();
+    std::lock_guard guard(stealthAuditMutex);
+    const auto& posture=stealthAudit;
+    if(!posture.owner||!posture.crouched||now<posture.tick||now-posture.tick>100||
+       now<grassAudit.tick||now-grassAudit.tick>100)return;
+    uintptr_t actor{};
+    if(!grassAudit.actor||!readNative(posture.owner+8,actor)||actor!=grassAudit.actor)return;
+    const bool retained=grassContact.owner==posture.owner&&grassContact.generation==posture.generation&&
+        distanceTo(grassContact.root,posture.root)<=.025f;
+    if(!grassAudit.inGrass&&!retained)return;
+    context.rip=nativeBase+0x1356c7;
+    static std::atomic<uint64_t> next{};
+    auto due=next.load(std::memory_order_relaxed);
+    if(now>=due&&next.compare_exchange_strong(due,now+2000,std::memory_order_relaxed))
+        trace("Stealth roomscale: automatic movement suppressed for crouch in confirmed or retained tall grass.\n");
+}
+
+void observeGrassEntryQuery(safetyhook::Context& context){
+    uint8_t gate{},previous{};
+    const auto offset=lostLegacyProcess?0x1b48:0x18e8;
+    if(!readNative(context.rbx+offset,gate)||!readNative(context.rbx+offset+1,previous))return;
+    const GrassQuerySample sample{context.rbx,GetTickCount64(),(context.rax&0xff)!=0,gate,previous};
+    std::lock_guard guard(stealthAuditMutex);
+    grassAudit=sample;
+}
+
+bool protectedByTallGrass(uintptr_t owner,uint32_t targetGeneration,bool& retained){
+    const auto now=GetTickCount64();
+    StealthPostureSample posture;
+    GrassQuerySample grass;
+    {
+        std::lock_guard guard(stealthAuditMutex);
+        posture=stealthAudit;grass=grassAudit;
+    }
+    if(!posture.owner||posture.owner!=owner||posture.generation!=targetGeneration||
+       !posture.crouched||now<posture.tick||now-posture.tick>100||
+       now<grass.tick||now-grass.tick>100)return false;
+    uintptr_t actor{},state{},stateVtable{};
+    uint32_t generation{};
+    const auto image=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    if(!readNative(posture.owner+8,actor)||!actor||actor!=grass.actor||
+       !readNative(actor+0xbc,generation)||generation!=posture.generation||
+       !readNative(actor+(lostLegacyProcess?0x4a70:0x4740),state)||
+       !readNative(state,stateVtable)||stateVtable!=image+(lostLegacyProcess?0x2a19460:0x28cbdc8))return false;
+    {
+        std::lock_guard guard(stealthAuditMutex);
+        if(stealthAudit.owner!=posture.owner||stealthAudit.generation!=posture.generation||
+           !stealthAudit.crouched||grassAudit.tick!=grass.tick||grassAudit.inGrass!=grass.inGrass)return false;
+        if(grass.inGrass)grassContact={posture.owner,posture.generation,posture.root};
+        else{
+            // The native grass query can drop while the grounded player has
+            // remained in precisely the same spot. Retain the last confirmed
+            // contact only within a small world-space tolerance.
+            retained=grassContact.owner==posture.owner&&grassContact.generation==posture.generation&&
+                distanceTo(grassContact.root,posture.root)<=.025f;
+            if(!retained){grassContact={};return false;}
+        }
+    }
+    return true;
+}
+
+void keepGrassVisualCover(safetyhook::Context& context){
+    bool retained=false;
+    if(!protectedByTallGrass(context.r14,uint32_t(context.rbp),retained))return;
+    // At the return boundary XMM6 carries the completed acquisition value.
+    // Leave the native stimulus data untouched and change only this result.
+    const float original=context.xmm6.f32[0];
+    context.xmm6.f32[0]=0.f;
+    const auto now=GetTickCount64();
+    static std::atomic<uint64_t> next{};
+    auto due=next.load(std::memory_order_relaxed);
+    if(now>=due&&next.compare_exchange_strong(due,now+1000,std::memory_order_relaxed)){
+        char message[144]{};
+        std::snprintf(message,sizeof(message),"Stealth vision: final acquisition %.4f -> 0 (%s grass contact).\n",original,retained?"retained stationary":"native");
+        trace(message);
+    }
+}
+
+void rejectCoveredVisionStimulus(safetyhook::Context& context){
+    // ApplyStimulus(AiStimulusVision&) has resolved the guard. RBP still
+    // holds the incoming visual stimulus, before normalization or locking.
+    uintptr_t owner{};
+    uint32_t generation{};
+    bool retained=false;
+    if(!readNative(context.rbp+0xa0,owner)||!readNative(context.rbp+0xa8,generation)||
+       !protectedByTallGrass(owner,generation,retained))return;
+    context.rip=grassStimulusReturn;
+    const auto now=GetTickCount64();
+    static std::atomic<uint64_t> next{};
+    auto due=next.load(std::memory_order_relaxed);
+    if(now>=due&&next.compare_exchange_strong(due,now+1000,std::memory_order_relaxed))
+        trace("Stealth vision: covered player stimulus excluded from guard knowledge.\n");
+}
+
+void observeVisionWeights(safetyhook::Context& context){
+    const auto now=GetTickCount64();
+    StealthPostureSample sample;
+    GrassQuerySample grass;
+    {
+        std::lock_guard guard(stealthAuditMutex);
+        sample=stealthAudit;
+        grass=grassAudit;
+    }
+    if(!sample.owner||sample.owner!=context.r14||sample.generation!=uint32_t(context.rbp)||
+        now<sample.tick||now-sample.tick>250||!context.rbx)return;
+    std::array<float,2> weights{};
+    if(!readNative(context.rbx+0xf4,weights)||!std::isfinite(weights[0])||!std::isfinite(weights[1]))return;
+    static std::atomic<uint64_t> next{};
+    auto due=next.load(std::memory_order_relaxed);
+    if(now<due||!next.compare_exchange_strong(due,now+150,std::memory_order_relaxed))return;
+    uintptr_t actor{};
+    const bool grassFresh=grass.actor&&now>=grass.tick&&now-grass.tick<=250&&
+        readNative(sample.owner+8,actor)&&actor==grass.actor;
+    char message[256]{};
+    std::snprintf(message,sizeof(message),"Stealth vision: tick=%llu weights=(%.4f,%.4f) crouched=%d move=%x coverMode=%u request=%u collisionLow=%d grassQuery=%d grassGate=%d grassPrevious=%d.\n",
+                  static_cast<unsigned long long>(now),weights[0],weights[1],sample.crouched,sample.mode,sample.cover,sample.request,sample.low,
+                  grassFresh?int(grass.inGrass):-1,grassFresh?int(grass.gate):-1,grassFresh?int(grass.previous):-1);
+    trace(message);
+}
+
+void auditNativeVision(safetyhook::Context& context){
+    observeVisionWeights(context);
+    visionAuditHook.call<void>(&context);
+}
+
+void observeStealthPosture(const std::byte* player,bool gameplay){
+    if(!gameplay||!player||get<uint8_t>(player,0x90)!=1){
+        std::lock_guard guard(stealthAuditMutex);stealthAudit={};grassContact={};return;
+    }
+    const auto* state=reinterpret_cast<const char*>(player+0xd4);
+    const bool crouched=!std::strcmp(state,".?AVCrouch@Player@@");
+    if(!crouched){
+        std::lock_guard guard(stealthAuditMutex);grassContact={};
+        if(std::strcmp(state,".?AVMove@Player@@")&&std::strcmp(state,".?AVGunMove@Player@@")){stealthAudit={};return;}
+    }
+    const auto actor=get<uintptr_t>(player,0);
+    const auto game=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    uintptr_t motion{},vt{},controller{},collision{};
+    uint32_t cover{},request{},collisionFlags{};
+    if(!actor||!readNative(actor+(lostLegacyProcess?0x3eb0:0x3c50),motion)||!readNative(motion,vt)||vt<game||
+       !readNative(actor+(lostLegacyProcess?0x32e8:0x3088),cover)||
+       !readNative(actor+(lostLegacyProcess?0x1f90:0x1d30),controller)||!readNative(controller+0x120,request)||
+       !readNative(actor+(lostLegacyProcess?0x3bd8:0x3978),collision)||!readNative(collision+0xd0,collisionFlags))return;
+    const auto mode=static_cast<uint32_t>(vt-game);
+    const bool nativeStealth=mode==(lostLegacyProcess?0x2a2f370u:0x28e2a10u);
+    const bool low=(collisionFlags&(1u<<15))!=0;
+    const auto root=get<Vector>(player,0x74);
+    if(!std::isfinite(root.x)||!std::isfinite(root.y)||!std::isfinite(root.z))return;
+    const StealthPostureSample current{get<uintptr_t>(player,0x68),GetTickCount64(),get<uint32_t>(player,0x70),mode,cover,request,crouched,low,root};
+    {
+        std::lock_guard guard(stealthAuditMutex);
+        const auto previous=stealthAudit;
+        if(grassContact.owner&&(grassContact.owner!=current.owner||grassContact.generation!=current.generation||
+           (!grassAudit.inGrass&&distanceTo(grassContact.root,root)>.025f)))grassContact={};
+        stealthAudit=current;
+        if(previous.owner==current.owner&&previous.generation==current.generation&&previous.mode==mode&&
+           previous.cover==cover&&previous.request==request&&previous.crouched==crouched&&previous.low==low)return;
+    }
+    char message[192]{};
+    std::snprintf(message,sizeof(message),"Stealth audit: state=%s move=%x nativeStealth=%d coverMode=%u crouchRequest=%u collisionLow=%d.\n",
+                  state,mode,nativeStealth,cover,request,low);
+    trace(message);
+}
+
 void applyMappedPad(const std::byte* player,XINPUT_GAMEPAD* pad,bool gameplay,bool tracked) {
     observeLedgeReload(player,gameplay);
+    observeStealthPosture(player,gameplay);
+    if(applyVehicleAndRope(player,pad,gameplay))return;
     if(applyArmedLedgeControls(player,pad,gameplay)){
         gesture.clear();
         return;
@@ -1533,14 +1979,22 @@ void boundAnimatedHeadCamera(safetyhook::Context64& context){
     static thread_local uintptr_t previousOwner{};
     static thread_local uint32_t previousGeneration{};
     static thread_local uint64_t lastAirborne{};
+    static thread_local uint64_t stoodAt{};
+    static thread_local bool wasCrouching{};
     const auto owner=get<uintptr_t>(player,0x68);
     const auto generation=get<uint32_t>(player,0x70);
     const auto now=GetTickCount64();
-    if(owner!=previousOwner||generation!=previousGeneration)lastAirborne=0;
+    if(owner!=previousOwner||generation!=previousGeneration){lastAirborne=0;stoodAt=0;wasCrouching=false;}
     previousOwner=owner;previousGeneration=generation;
     if(airborne)lastAirborne=now;
+    const bool standingGround=!std::strcmp(state,".?AVMove@Player@@")||!std::strcmp(state,".?AVGunMove@Player@@");
+    if(!standingGround)stoodAt=0;
+    else if(wasCrouching)stoodAt=now;
+    wasCrouching=crouching;
+    constexpr uint64_t standBlendMs=380;
+    const bool standingTransition=stoodAt&&now>=stoodAt&&now-stoodAt<standBlendMs;
     const bool catchTransition=isEdge(player)&&lastAirborne&&now-lastAirborne<=400;
-    if(!swimming&&!wading&&!crouching&&!airborne&&!catchTransition&&
+    if(!swimming&&!wading&&!crouching&&!standingTransition&&!airborne&&!catchTransition&&
        std::strcmp(state,".?AVEdgeClimbUp@Player@@")&&std::strcmp(state,".?AVOverHeadSwing@Player@@"))return;
 
     Vector head{};
@@ -1555,9 +2009,13 @@ void boundAnimatedHeadCamera(safetyhook::Context64& context){
     const auto dy=context.xmm9.f32[0]-head.y;
     const auto dz=context.xmm13.f32[0]-head.z;
     const auto residual=std::hypot(dx,dy,dz);
-    const auto limit=(crouching?.16f:(swimming||wading)?.095f:.085f)*scale;
+    const auto limit=((crouching||standingTransition)?.16f:(swimming||wading)?.095f:.085f)*scale;
     if(!std::isfinite(residual)||residual<=limit)return;
-    const float fraction=limit/residual;
+    float fraction=limit/residual;
+    if(standingTransition){
+        const float t=float(now-stoodAt)/float(standBlendMs);
+        fraction=std::lerp(fraction,1.f,t*t*(3.f-2.f*t));
+    }
     // Both the layer's shared camera carrier and its final output consume
     // these registers. Retain the current HMD rotation and native trajectory.
     context.xmm12.f32[0]=head.x+dx*fraction;
@@ -1566,7 +2024,8 @@ void boundAnimatedHeadCamera(safetyhook::Context64& context){
     static uint64_t nextReport{};
     if(now>=nextReport){
         nextReport=now+2000;
-        if(wading)trace("Animated head anchor: shallow-water walk correction applied.\n");
+        if(standingTransition)trace("Animated head anchor: crouch-to-stand correction blended.\n");
+        else if(wading)trace("Animated head anchor: shallow-water walk correction applied.\n");
         else trace(swimming?"Animated head anchor: swim correction applied.\n":"Animated head anchor: traversal correction applied.\n");
     }
 }
@@ -1596,6 +2055,41 @@ inline void install(void (*output)(const char*),bool deliberateJump,bool pimax,
     const auto matches=[base](uintptr_t rva,const unsigned char* bytes,size_t size){
         return !std::memcmp(reinterpret_cast<void*>(base+rva),bytes,size);
     };
+    constexpr unsigned char visionEntry[]{0x4c,0x8b,0xdc,0x55,0x57,0x49,0x8d,0x6b,0xa1,0x48,0x81,0xec,0x88,0x00,0x00,0x00};
+    constexpr unsigned char visionRegistration[]{0x4c,0x8d,0x05,0x2b,0x05,0x00,0x00,0x48,0x8b,0xcf};
+    if(matches(0x118180,visionEntry,sizeof(visionEntry))&&matches(0x117c4e,visionRegistration,sizeof(visionRegistration))){
+        visionAuditHook=safetyhook::create_inline(reinterpret_cast<void*>(base+0x118180),reinterpret_cast<void*>(auditNativeVision));
+        if(visionAuditHook)output("Stealth vision: read-only native acquisition audit installed.\n");
+    }
+    const unsigned char grassQuerySite[]{0xff,0x90,0x90,0x00,0x00,0x00,0x80,0xbb,
+        static_cast<unsigned char>(lostLegacyProcess?0x49:0xe9),static_cast<unsigned char>(lostLegacyProcess?0x1b:0x18),0x00,0x00,0x00,0x0f,0xb6,0xf8};
+    const unsigned char grassEventSite[]{0x4c,0x8d,0x05,static_cast<unsigned char>(lostLegacyProcess?0xc2:0xd2),
+        static_cast<unsigned char>(lostLegacyProcess?0x10:0x2e),static_cast<unsigned char>(lostLegacyProcess?0xd7:0xca),0x01};
+    const auto image=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    std::array<unsigned char,sizeof(grassQuerySite)> grassCode{};
+    std::array<unsigned char,sizeof(grassEventSite)> eventCode{};
+    const auto querySite=lostLegacyProcess?0xc987c2u:0xc19c22u;
+    if(readNative(image+querySite-6,grassCode)&&readNative(image+(lostLegacyProcess?0xc989af:0xc19e0f),eventCode)&&
+       !std::memcmp(grassCode.data(),grassQuerySite,sizeof(grassQuerySite))&&
+       !std::memcmp(eventCode.data(),grassEventSite,sizeof(grassEventSite))){
+        grassQueryAuditHook=safetyhook::create_mid(reinterpret_cast<void*>(image+querySite),observeGrassEntryQuery);
+        if(grassQueryAuditHook)output("Stealth vision: native grass-entry predicate audit installed.\n");
+    }
+    constexpr unsigned char visionResult[]{0xc5,0xf8,0x28,0xc6,0x48,0x8b,0x8c,0x24,0x60,0x04,0x00,0x00};
+    std::array<unsigned char,sizeof(visionResult)> resultCode{};
+    const auto resultSite=image+(lostLegacyProcess?0x3bf718:0x39a148);
+    if(grassQueryAuditHook&&readNative(resultSite,resultCode)&&!std::memcmp(resultCode.data(),visionResult,sizeof(visionResult))){
+        grassVisionHook=safetyhook::create_mid(reinterpret_cast<void*>(resultSite),keepGrassVisualCover);
+        if(grassVisionHook)output("Stealth vision: final tall-grass visual acquisition guard installed.\n");
+    }
+    constexpr unsigned char visionStimulusEntry[]{0x48,0x85,0xd2,0x0f,0x84,0x18,0x01,0x00,0x00,0x48,0x8b,0xcd,0xe8,0xff,0x39,0x00,0x00};
+    std::array<unsigned char,sizeof(visionStimulusEntry)> stimulusCode{};
+    if(!lostLegacyProcess&&grassVisionHook&&readNative(image+0x601ab0,stimulusCode)&&
+       !std::memcmp(stimulusCode.data(),visionStimulusEntry,sizeof(visionStimulusEntry))){
+        grassStimulusReturn=image+0x601bd1;
+        grassVisionStimulusHook=safetyhook::create_mid(reinterpret_cast<void*>(image+0x601ab9),rejectCoveredVisionStimulus);
+        if(grassVisionStimulusHook)output("Stealth vision: guard knowledge stimulus filter installed.\n");
+    }
     // Validate the shared inventory entry before the holster installs its
     // inline detour there. Both features can call the resulting entry.
     constexpr unsigned char armedInventorySignature[]{0x48,0x89,0x5c,0x24,0x10,0x55,0x56,0x57,0x41,0x54};
@@ -1660,6 +2154,32 @@ inline void install(void (*output)(const char*),bool deliberateJump,bool pimax,
         output("Manual climb: native contact signature mismatch.\n");return;
     }
     readTracking=reinterpret_cast<ReadTracking>(base+trackingRead);
+    constexpr unsigned char wheelPublishSig[]{0x41,0xb8,0x0c,0x00,0x00,0x00,0x48,0x8b,0xd3,0x48,0x8d,0x0d,0xb9,0x71,0x2e,0x00};
+    if(!lostLegacyProcess&&matches(0x145327,wheelPublishSig,sizeof(wheelPublishSig))){
+        static auto wheelOutput=safetyhook::create_mid(reinterpret_cast<void*>(base+0x145327),commitWheelAxis);
+        if(wheelOutput)output("Physical vehicle: final steering axis publish installed.\n");
+    }
+    constexpr unsigned char standingGrassEntry[]{0x48,0x8b,0xc4,0x57,0x41,0x56,0x41,0x57,0x48,0x81,0xec,0x80,0x00,0x00,0x00};
+    const auto grassPredicate=image+(lostLegacyProcess?0xd6f720:0xcea890);
+    std::array<unsigned char,sizeof(standingGrassEntry)> standingGrassCode{};
+    uintptr_t grassVirtual{};
+    if(readNative(image+(lostLegacyProcess?0x2a19250:0x28cbe80)+0x90,grassVirtual)&&grassVirtual==grassPredicate&&
+       readNative(grassPredicate,standingGrassCode)&&!std::memcmp(standingGrassCode.data(),standingGrassEntry,sizeof(standingGrassEntry))){
+        standingGrassHook=safetyhook::create_inline(reinterpret_cast<void*>(grassPredicate),reinterpret_cast<void*>(requireCrouchForGrassCover));
+        if(standingGrassHook)output("Stealth vision: standing grass concealment guard installed.\n");
+    }
+    constexpr unsigned char roomscaleBranch[]{0x45,0x84,0xe4,0x0f,0x85,0xd9,0x00,0x00,0x00};
+    constexpr unsigned char roomscaleContinue[]{0x48,0x3b,0x3d,0x3a,0x6b,0x2f,0x00};
+    if(grassVisionHook&&matches(0x1355e5,roomscaleBranch,sizeof(roomscaleBranch))&&
+       matches(0x1356c7,roomscaleContinue,sizeof(roomscaleContinue))){
+        grassRoomscaleHook=safetyhook::create_mid(reinterpret_cast<void*>(base+0x1355e5),keepGrassRoomscaleStill);
+        if(grassRoomscaleHook)output("Stealth roomscale: crouched tall-grass movement guard installed.\n");
+    }
+    constexpr unsigned char ropeClimbDecision[]{0x40,0x84,0xff,0x44,0x0f,0xb6,0xc3,0x41,0x8b,0xc8};
+    if(matches(0x14a8de,ropeClimbDecision,sizeof(ropeClimbDecision))){
+        static auto ropeClimb=safetyhook::create_mid(reinterpret_cast<void*>(base+0x14a8de),requestPhysicalRopeClimb);
+        output(ropeClimb?"Physical rope: climb action adapter installed.\n":"Physical rope: climb action adapter failed.\n");
+    }
     readContact=reinterpret_cast<ReadContact>(base+contactRead);
     convertGrip=reinterpret_cast<ConvertGrip>(base+worldGrip);
     enterRig=reinterpret_cast<RigLock>(base+lockRig);

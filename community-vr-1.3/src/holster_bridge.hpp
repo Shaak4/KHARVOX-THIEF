@@ -19,6 +19,22 @@ constexpr uintptr_t drawableFilter=0x151e00;
 uintptr_t proxy{};
 safetyhook::InlineHook shoulderHook,choiceHook,inventoryHook;
 safetyhook::InlineHook holsterDrawFilter;
+safetyhook::InlineHook interactionPromptHook;
+
+void repairInteractionPrompt(safetyhook::Context& context){
+    interactionPromptHook.call<void>(&context);
+    if(uint32_t(context.rdi)!=0x0c6a7b12u)return;
+    // Same packed route/profile snapshot consumed by the packaged callback.
+    const auto word=std::atomic_ref(*reinterpret_cast<uint64_t*>(proxy+0x42be10)).load(std::memory_order_acquire);
+    const auto route=(word>>1)&15,profile=(word>>5)&7;
+    if(!(word&1)||uint32_t(GetTickCount64())-uint32_t(word>>32)>250||
+       (route!=1&&route!=2)||profile<1||profile>4||(word&(1ull<<15)))return;
+    auto* text=reinterpret_cast<char*>(context.rsp+0x50);
+    if(std::memcmp(text,"key_e",6))return;
+    std::memcpy(text,profile==4||(word&(1ull<<31))?"a_xb":"x_xb",5);
+    static std::atomic<bool> reported{};
+    if(!reported.exchange(true))trace("Interaction audit: corrected keyboard interact symbol during VR gameplay.\n");
+}
 safetyhook::MidHook weaponChoiceHook,fastBackDrawHook;
 safetyhook::MidHook leftPistolAimHook,leftPistolFingersHook,leftPistolSpanHook;
 safetyhook::MidHook leftPistolVisibilityHook;
@@ -315,6 +331,13 @@ void install(uintptr_t base,void (*trace)(const char*)){
         return;
     }
     proxy=base;
+    constexpr unsigned char promptEntry[]{0x48,0x89,0x5c,0x24,0x10,0x48,0x89,0x74,0x24,0x18,0x48,0x89,0x7c,0x24,0x20};
+    constexpr unsigned char promptContext[]{0x48,0x8b,0x1d,0x1e,0x64,0x30,0x00};
+    if(match(0x1259b0,promptEntry)&&match(0x1259eb,promptContext)){
+        interactionPromptHook=safetyhook::create_inline(reinterpret_cast<void*>(base+0x1259b0),
+            reinterpret_cast<void*>(repairInteractionPrompt));
+        if(interactionPromptHook)trace("Interaction audit: gameplay interact symbol adapter installed.\n");
+    }
     constexpr unsigned char gripScopeSig[]{0x48,0x8b,0xc4,0x55,0x53,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57};
     constexpr unsigned char showMeshSig[]{0x83,0x61,0x18,0xfe,0x45,0x33,0xc0,0x4c,0x8b,0xc9,0x44,0x39,0x41,0x14,0x76,0x4c};
     constexpr unsigned char showDrawableSig[]{0x45,0x33,0xc0,0x4c,0x8b,0xc9,0x44,0x39,0x41,0x14,0x76,0x53};
