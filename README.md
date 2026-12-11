@@ -15,7 +15,7 @@ Gracias a **CactusVRStudios** y a sus colaboradores por crear KHARVOX THIEF y co
 
 ### Controles
 
-Abre el lanzador, elige la campaña y selecciona **Full VR**. Activa **Escalada por gestos (experimental)** en **Movimiento** para usar los gestos de desplazamiento y conducción. **Grip** es el botón lateral de agarre del mando. El **gatillo** es el botón frontal.
+Extrae el paquete del mod en una carpeta con permisos de escritura. Abre el lanzador, elige la campaña y selecciona **Full VR**. Usa **Start** en el lanzador para abrir el juego. Activa **Escalada por gestos (experimental)** en **Movimiento** para usar los gestos de desplazamiento y conducción. **Grip** es el botón lateral de agarre del mando. El **gatillo** es el botón frontal.
 
 | Acción | Cómo usarla |
 | --- | --- |
@@ -50,7 +50,7 @@ Thanks to **CactusVRStudios** and the upstream contributors for creating KHARVOX
 
 ### Controls
 
-Open the launcher, choose a campaign and select **Full VR**. Under **Movement**, enable **Gesture traversal (experimental)** for gesture traversal and motion steering. **Grip** means the side grip button. **Trigger** means the front trigger.
+Extract the mod package into a writable folder. Open the launcher, choose a campaign and select **Full VR**. Use **Start** in the launcher to open the game. Under **Movement**, enable **Gesture traversal (experimental)** for gesture traversal and motion steering. **Grip** means the side grip button. **Trigger** means the front trigger.
 
 | Action | How to use it |
 | --- | --- |
