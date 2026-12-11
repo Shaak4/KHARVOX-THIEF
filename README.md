@@ -1,96 +1,82 @@
-![KHARVOX THIEF](assets/branding/kharvox-thief-banner.png)
+# KHARVOX THIEF · Shaak4 community fork
 
-# KHARVOX THIEF
+[Español](#español) · [English](#english) · [Código original / Upstream](https://github.com/CactusVRStudios/KHARVOX-THIEF)
 
-An OpenXR VR mod for **UNCHARTED: Legacy of Thieves Collection** on Windows. Play **A Thief’s End** and **The Lost Legacy** with stereoscopic rendering, headset tracking and motion controllers, or use **3D Cinema Game** to play on a virtual 3D screen.
+## Español
 
-## Shaak4 community fork
+Gracias a **CactusVRStudios** y a sus colaboradores por crear KHARVOX THIEF y compartir su código. Este fork añade controles y ajustes de VR para **Uncharted 4: El desenlace del ladrón** y **Uncharted: El legado perdido**. Necesitas una copia legítima de *UNCHARTED: Colección Legado de los Ladrones* para PC.
 
-KHARVOX THIEF was created by **CactusVRStudios**. Thanks to Cactus and the upstream contributors for building the mod and making the source available. This fork adds optional VR controls and targeted compatibility changes for *UNCHARTED: Legacy of Thieves Collection*. [Original project](https://github.com/CactusVRStudios/KHARVOX-THIEF)
+### Mejoras
 
-The changes below are in the [community 1.3 branch](https://github.com/Shaak4/KHARVOX-THIEF/tree/community-vr-1.3). The unified launcher targets both *A Thief’s End* and *The Lost Legacy*. Choose **Full VR** and enable **Escalada por gestos (experimental)** for gesture traversal and motion steering. The [community 1.4 source branch](https://github.com/Shaak4/KHARVOX-THIEF/tree/community-vr-1.4) is a separate port. The latest 1.3 features listed here have yet to be verified on 1.4.
+- Escalada y saltos por gestos con las animaciones del juego, balanceo en barras, manejo de cuerdas, natación y salida del agua.
+- Conducción con una o dos manos, control por stick y un indicador de giro en el visor.
+- Configuración zurda con sticks estándar, cartuchera lateral, cambios de arma rápidos, correcciones de agarre a dos manos y apuntado libre con recarga automática de la pistola al colgarte.
+- Ajustes de alineación entre cabeza y cuerpo, sigilo agachado en hierba alta, avisos de interacción y cinemáticas estereoscópicas en Pimax.
 
-### Movement and traversal
+### Controles
 
-- **Climbing.** Use the grip buttons to hold a ledge. Gesture left or right to traverse and return the hand to center or press grip to stop. Reach and make a deliberate impulse for transfers. Supports climbing down and a downward arm push to climb over a final ledge. The game supplies the character animations.
-- **Jumping.** Lift both arms from standing, running or sliding. Lateral impulse gestures use a headset-relative direction, and a planted climbing piton supports diagonal jumps. Pimax uses a more deliberate jump threshold.
-- **Bar swings.** Hold the grips, swing with physical motion and release to request a jump when the swing qualifies.
-- **Grappling rope.** Climb by reaching higher, squeezing the grip and pulling down. Reach lower and move the gripping hand up to descend. Alternate hands to continue. Ground rope pulls use a separate hand-over-hand gesture.
-- **Swimming.** Breaststroke motions supply forward input. Look down to dive, ahead to swim forward or up to surface while stroking. Use both grips and reach toward an edge to request the game's water-exit animation. Manual controls remain available.
-- **Head and body alignment.** Camera corrections cover swimming, shallow-water walking, crouching, jumps, ledge catches, climb-up and swing animations. The crouch-to-stand transition releases the head correction gradually.
+Abre el lanzador, elige la campaña y selecciona **Full VR**. Activa **Escalada por gestos (experimental)** en **Movimiento** para usar los gestos de desplazamiento y conducción. **Grip** es el botón lateral de agarre del mando. El **gatillo** es el botón frontal.
 
-### Driving
-
-- **Free arms and native grip.** Arms track independently when free. Press either grip while driving to put that hand into the original steering animation. Release it to restore arm tracking.
-- **Physical steering.** Tilt one controller or rotate both hands together. The grip captures the neutral angle. A dead zone, smoothing and progressive response limit unintended steering. *A Thief’s End* also applies the requested axis at the final controller publish point.
-- **Stick priority.** The stick can steer at any time and restores the original two-hand driving pose while active.
-- **Direction indicator.** A small steering-wheel graphic sits low in the headset view and rotates with the hands. Both grips must be held. It hides when a grip is released or when the stick takes over. The public source draws an original wheel graphic in code.
-
-### Weapons, interactions and stealth
-
-- **Left-handed layout.** Keep standard stick placement while using the left hand for the weapon, or choose the full swap. Chloe’s left-handed pistol keeps its original palm, finger and weapon alignment when the right hand supports it. The left-hand attachment is repaired during the weapon update if needed.
-- **Holstering and fast switching.** Reach across the torso for the sidearm, on the right side for left-handed play and the left side for right-handed play. Long guns remain behind the weapon-side shoulder. Compatible draws and direct slot changes use the faster native selection path. The weapon and supported rifle strap are hidden during the holstering animation.
-- **Ledge combat.** Aim and fire with the tracked weapon hand while hanging. The other hand retains its native grip. The firing path uses the rendered muzzle when available and corrects handedness when redrawing a sidearm. Automatic sidearm reload is limited to the ledge context.
-- **Attic toy pistol.** Includes Cactus's native toy-pistol reload and cocking fix backported from [upstream v1.4](https://github.com/CactusVRStudios/KHARVOX-THIEF/releases/tag/v1.4).
-- **Interaction prompts.** Gameplay and combat prompts that use the keyboard `E` symbol for the standard interact action display the mapped VR face button when a supported controller profile is active. The community base also includes headset-centered interaction queries and HUD projection. Missing prompts in particular 6DoF scenes remain under investigation.
-- **Tall-grass stealth.** The add-on checks the live crouch state and the game’s grass predicate before preserving visual concealment. Brief loss of the grass signal can be bridged at a stationary position with previously confirmed contact. Automatic room-scale locomotion is suppressed while crouched in confirmed grass, so headset movement cannot quietly relocate the player. Stick locomotion is available. Standing removes grass concealment and normal visual detection can resume.
-- **Detection scope.** *A Thief’s End* also filters the guard-knowledge visual stimulus for a covered player. This extra path is specific to *A Thief’s End*. Hearing and scripted alerts retain native behavior.
-
-### Cinematics, compatibility and source
-
-- Stereo cinemas on Pimax, feathered edges with menu pointer compensation, and a pause guard for temporary loss of headset input. *The Lost Legacy* can briefly reuse a recent stereo cinema pair when OpenXR returns a renderable frame with no layers.
-- The unified launcher includes both campaigns in one configuration. The matching 1.3 base contains the full-body and Frame Generation recovery work described in the community notes.
-- Native duel controls remain in use. Experimental free-arm climbing and shadow comparisons were separate tests. Shadow flicker remains unresolved.
-
-The user confirmed the tall-grass concealment, its standing behavior and Chloe’s left-handed pistol alignment in headset. The driving input and indicator have runtime log evidence. The public package’s gesture timing, road handling, rope descent and the newest indicator placement still need scene-by-scene headset testing. The repository provides source and integration instructions. [Spanish control guides and build notes](https://github.com/Shaak4/KHARVOX-THIEF/tree/community-vr-1.3/community-vr-1.3)
-
-## Features
-
-- Fully playable first-person VR mode
-- Manual reloads
-- Physical melee interactions
-- Stereoscopic cutscenes
-- Room-scale VR with six degrees of freedom (6DoF)
-- Left Hand Mode
-
-## Requirements
-
-You need a legally obtained copy of **UNCHARTED: Legacy of Thieves Collection**. The mod had been developed for the Steam version. Compatibility with the Epic Games Store version and other versions is unknown.
-
-[Installation](#installation) · [Controller bindings](#controller-bindings) · [Building from source](#building-from-source)
-
-## Installation
-
-1. Install the PC game and connect your headset.
-2. Extract the release ZIP to a writable folder, open `KHARVOX-THIEF`, and run `ThiefLauncher.exe`.
-3. Pick your VR game options and hit the **Start** button within the launcher.
-
-**Do not start the game in Steam first!** The launcher will load it for you.
-
-**3D Cinema Game** requires either a gamepad, such as an Xbox or PlayStation controller, or a Steam Frame Controller.
-
-## Controller bindings
-
-With the default layout, move with the **left stick** and turn with the **right stick**. Pull the weapon-hand trigger to fire. Squeeze the grip at your weapon-side shoulder to draw or holster. With **Manual reload** enabled, take ammo from the opposite shoulder and bring it to the weapon.
-
-The attic toy pistol in *A Thief’s End* uses the game’s own reload. Release the trigger, then squeeze and release the grip on your weapon hand away from your shoulder.
-
-| Left controller | Right controller |
+| Acción | Cómo usarla |
 | --- | --- |
-| ![Default left controller bindings](assets/controller-panels/left-controller.png) | ![Default right controller bindings](assets/controller-panels/right-controller.png) |
+| Moverte y girar | Stick izquierdo para moverte y derecho para girar. Con **Mantener sticks estándar** puedes usar ese reparto en modo zurdo. |
+| Saltar en tierra | Eleva ambos brazos con un impulso corto y decidido. También puedes hacerlo corriendo o al deslizarte. |
+| Agarrarte a un saliente | Salta hacia un borde alcanzable y pulsa el grip para sostenerte. Mantén al menos un grip mientras estés colgado. Suelta ambos para dejarte caer. |
+| Moverte por una cornisa | Mantén el grip de la mano de apoyo. Suelta el de la otra mano y desplázala hacia el lado al que quieres ir. Centra esa mano o vuelve a pulsar su grip para parar. |
+| Cambiar de saliente | Lleva la mano libre hacia el próximo apoyo y da un impulso decidido en esa dirección. Pulsa el grip de la mano que llega al apoyo para mantener el agarre. Con el clavo anclado, el impulso puede ser diagonal. |
+| Bajar o coronar una cornisa | Para bajar, dirige la mano libre hacia el apoyo de abajo. En el borde final, empuja con los brazos hacia abajo para subir arriba. |
+| Balancearte en barras | Mantén los grips, bombea con los brazos y suéltalos cuando el balanceo lleve impulso hacia el destino. |
+| Subir y bajar por la cuerda | Alterna los grips. Agarra más arriba y tira hacia abajo para subir. Agarra más abajo y mueve esa mano hacia arriba para bajar. |
+| Tirar de una cuerda desde el suelo | Agarra y tira hacia ti, alternando las manos. |
+| Nadar y salir del agua | Haz brazadas para avanzar. En la variante con dirección por mirada, mira hacia abajo para bucear y arriba para subir mientras braceas. Para salir por un borde, acerca ambas manos al borde con los grips pulsados. |
+| Conducir | Pulsa uno o ambos grips y gira los mandos como un volante. Con ambos grips, el icono muestra el giro. El stick toma el control, recupera el agarre animado del juego y oculta el icono. |
+| Sacar, intercambiar y guardar armas | Con la mano del arma, pulsa grip en el costado contrario para la pistola (derecho para zurdos) o detrás del hombro del arma para el arma larga. Desde un arma equipada puedes solicitar la otra directamente. Repite el gesto del arma equipada para guardarla. |
+| Apuntar y disparar al colgarte | Usa el gatillo de la mano de apoyo para pedir el apuntado, dirige el arma con tu mano hábil y dispara con su gatillo. La pistola se puede recargar automáticamente al estar colgado. |
+| Recarga manual e interacción | Con la recarga manual activa, toma munición del hombro contrario y llévala al arma. Para interactuar, pulsa el botón que indique el aviso en pantalla. |
+| Sigilo | Agáchate en hierba alta para ocultarte visualmente. Siguen aplicándose el ruido y las alertas del juego. |
 
-Both **Left Hand Mode** layouts put the weapon and holster on the left. Move with the right stick and turn with the left. **Full Button Swap** also swaps the face buttons. **Stick swap only** keeps the face buttons in place. Vehicles, mounted guns and lockpicking keep their usual controls. Open **Help** in the launcher for diagrams matching your selected layout.
+El juego decide qué salientes, cuerdas y bordes están al alcance. Los controles del mando siguen disponibles.
 
-## Launcher settings
+## English
 
-| Launcher tab | Settings |
+Thanks to **CactusVRStudios** and the upstream contributors for creating KHARVOX THIEF and sharing its source. This fork adds VR controls and fixes for **Uncharted 4: A Thief’s End** and **Uncharted: The Lost Legacy**. You need a legitimate PC copy of *UNCHARTED: Legacy of Thieves Collection*.
+
+### Improvements
+
+- Gesture climbing and jumping with native animations, bar swings, rope handling, swimming and water exits.
+- One- or two-handed motion steering with a headset indicator and stick fallback.
+- Left-handed play with standard sticks, sidearm holster, quick weapon switching, two-handed grip fixes and free ledge aiming with automatic sidearm reload.
+- Head and body alignment, crouched tall-grass concealment, interaction prompts and stereoscopic cinematics on Pimax.
+
+### Controls
+
+Open the launcher, choose a campaign and select **Full VR**. Under **Movement**, enable **Gesture traversal (experimental)** for gesture traversal and motion steering. **Grip** means the side grip button. **Trigger** means the front trigger.
+
+| Action | How to use it |
 | --- | --- |
-| **Rendering** | Choose first-person **Full VR** or play on a virtual screen in **3D Cinema Game**. **Stereoscopic Cinema** adds depth to rendered cutscenes in Full VR. Raise **Render target scale** for a sharper image or lower it for better performance. **DLSS Frame Generation (2×)** generates an extra frame between rendered frames. **Disable Cracktro** skips the startup intro. |
-| **Movement** | Choose crouch behavior, movement direction, and snap or smooth turning. Select your **Left Hand Mode** layout here. Increase **Stick deadzone** if you move or turn with the sticks at rest. Adjust **Index grip pressure** to set how firmly you must squeeze an Index controller to activate its grip. |
-| **VR Options** | **Body Visibility** in Full VR defaults to **Body IK**, which shows your tracked arms and hands. Choose **Hands Only** to hide sleeves and accessories and see just your hands. **Virtual gunstock** steadies a two-handed long gun near your shoulder. **Fast weapon switch** speeds up stick-based weapon changes in *A Thief’s End*. **Original Gun Accuracy** uses the game’s weapon spread. Enable **Manual reload** for physical reloading. **Gun Laser** defaults to on and shows the laser with a two-handed grip in Full VR. In 3D Cinema Game the laser is always enabled. Toggle **Game HUD** to show or hide in-game indicators. |
-| **Cheats** | **God Mode** protects against damage. **Infinite Ammo** preserves reserve ammo. **No Reload** lets you keep firing. **Stealth Mode** makes enemies less likely to see you. They can still hear you. |
+| Move and turn | Move with the left stick and turn with the right. Enable **Keep standard sticks** to keep this layout in Left Hand Mode. |
+| Jump from the ground | Raise both arms in a short, deliberate motion. The gesture also works while running or sliding. |
+| Catch a ledge | Jump toward a reachable edge and squeeze grip to hold. Keep at least one grip held while hanging. Release both to drop. |
+| Traverse a ledge | Hold the support-hand grip. Release the other grip and move that hand toward the desired side. Center the free hand or squeeze its grip again to stop. |
+| Transfer to another ledge | Reach toward the next contact with the free hand and give a deliberate impulse in that direction. Squeeze that hand’s grip as you reach the contact to hold. With a planted piton, the impulse can be diagonal. |
+| Climb down or pull up | To climb down, guide the free hand toward the lower contact. At a final ledge, drive your arms downward to pull up. |
+| Swing from a bar | Hold the grips, pump your arms and release when the swing carries momentum toward your destination. |
+| Climb or descend a rope | Alternate grips. Grab higher and pull down to climb. Grab lower and move that hand upward to descend. |
+| Pull a rope from the ground | Grip and pull toward yourself, alternating hands. |
+| Swim and exit the water | Use swimming strokes to move forward. With gaze-directed swimming, look down to dive and up to surface while stroking. Reach for a water exit with both grips held. |
+| Drive | Squeeze one or both grips and rotate the controllers like a steering wheel. With both grips held, the icon shows your steering direction. Stick input takes over, restores the native wheel pose and hides the icon. |
+| Draw, swap and stow weapons | With the weapon hand, squeeze grip across your body for the sidearm (right side in Left Hand Mode), or behind the weapon-side shoulder for a long gun. Reach for the other slot to swap directly. Repeat the equipped weapon’s gesture to stow it. |
+| Aim and fire from a ledge | Use the support-hand trigger to request aim, point the weapon with your weapon hand and fire with its trigger. The sidearm can reload automatically while hanging. |
+| Manual reload and interact | With Manual Reload enabled, take ammunition from the opposite shoulder and bring it to the weapon. Press the button shown by the on-screen prompt to interact. |
+| Stealth | Crouch in tall grass for visual concealment. Noise and in-game alerts still apply. |
 
-For troubleshooting, turn on **Enable Logging** under **Rendering**, reproduce the issue, then select **Help → Open logs**.
+The game determines which ledges, ropes and edges are in reach. Controller inputs remain available.
+
+## Versiones / Versions
+
+- [Community 1.3](https://github.com/Shaak4/KHARVOX-THIEF/tree/community-vr-1.3) · Referencia de las mejoras y controles de esta guía / Reference branch for the improvements and controls in this guide.
+- [Community 1.4](https://github.com/Shaak4/KHARVOX-THIEF/tree/community-vr-1.4) · Adaptación en código fuente, con compilación nativa completa y pruebas en visor pendientes / Source port pending a complete native build and headset testing.
+- [Upstream 1.4](https://github.com/CactusVRStudios/KHARVOX-THIEF/releases/tag/v1.4) · Versión original de Cactus, con la corrección de la pistola de juguete / Original Cactus release with the toy-pistol fix.
 
 ## Building from source
 
@@ -105,7 +91,3 @@ The native mod uses CMake 3.24 or newer, a Windows x64 C++20 toolchain and the W
 | `third_party/circle` | Selected components from [KHARVOX CIRCLE](https://github.com/CactusVRStudios/KHARVOX-CIRCLE) arranged under the paths in `CMakeLists.txt` |
 
 The public tree contains the mod and launcher source. Building the packaged launcher also requires the local runtime payload and assets. Use a release package to play.
-
-## Support
-
-[![Support Cactus VR Studios on Ko-fi](assets/branding/ko-fi-support.png)](https://ko-fi.com/cactusvrstudios)
