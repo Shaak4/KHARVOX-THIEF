@@ -13,6 +13,10 @@ Gracias a **CactusVRStudios** y a sus colaboradores por crear KHARVOX THIEF y co
 - Configuración zurda con sticks estándar, cartuchera lateral, cambios de arma rápidos, correcciones de agarre a dos manos y apuntado libre con recarga automática de la pistola al colgarte.
 - Ajustes de alineación entre cabeza y cuerpo, sigilo agachado en hierba alta, avisos de interacción y cinemáticas estereoscópicas en Pimax.
 
+### Guías visuales
+
+[Escalada y desplazamiento (PNG)](assets/guides/climbing-es.png) · [Conducción, combate e interacción (PNG)](assets/guides/driving-combat-es.png)
+
 ### Controles
 
 Extrae el paquete del mod en una carpeta con permisos de escritura. Abre el lanzador, elige la campaña y selecciona **Full VR**. Usa **Start** en el lanzador para abrir el juego. Activa **Escalada por gestos (experimental)** en **Movimiento** para usar los gestos de desplazamiento y conducción. **Grip** es el botón lateral de agarre del mando. El **gatillo** es el botón frontal.
@@ -47,6 +51,10 @@ Thanks to **CactusVRStudios** and the upstream contributors for creating KHARVOX
 - One- or two-handed motion steering with a headset indicator and stick fallback.
 - Left-handed play with standard sticks, sidearm holster, quick weapon switching, two-handed grip fixes and free ledge aiming with automatic sidearm reload.
 - Head and body alignment, crouched tall-grass concealment, interaction prompts and stereoscopic cinematics on Pimax.
+
+### Visual guides
+
+[Climbing and Traversal (PNG)](assets/guides/climbing-en.png) · [Driving, Combat and Interaction (PNG)](assets/guides/driving-combat-en.png)
 
 ### Controls
 
