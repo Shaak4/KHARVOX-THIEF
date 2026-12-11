@@ -80,6 +80,8 @@ Extract the mod package into a writable folder. Open the launcher, choose a camp
 
 The game determines which ledges, ropes and edges are in reach. Controller inputs remain available.
 
+[Parche del lanzador / Launcher patch](tools/launcher-patch) · Herramienta probada, descarga jugable 1.4 pendiente / Tested tool, playable 1.4 download pending.
+
 ## Versiones / Versions
 
 - [Community 1.3](https://github.com/Shaak4/KHARVOX-THIEF/tree/community-vr-1.3) · Referencia de las mejoras y controles de esta guía / Reference branch for the improvements and controls in this guide.
