@@ -13,6 +13,16 @@ Gracias a **CactusVRStudios** y a sus colaboradores por crear KHARVOX THIEF y co
 - Configuración zurda con sticks estándar, cartuchera lateral, cambios de arma rápidos, correcciones de agarre a dos manos y apuntado libre con recarga automática de la pistola al colgarte.
 - Ajustes de alineación entre cabeza y cuerpo, sigilo agachado en hierba alta, avisos de interacción y cinemáticas estereoscópicas en Pimax.
 
+### Novedades desde Shaak4 1.3
+
+- **Coche.** La vista se centra hacia el volante al sentarte y después puedes mirar libremente. Se redujo la sensibilidad del giro físico y se ajustó su referencia para evitar que se invierta al girarte. Puedes seguir usando el stick.
+- **Cabeza y torso en El legado perdido.** Se ajustaron la salida del coche, la transición al apuntar y la respuesta del cuerpo al mirar hacia abajo. Se aplicó la postura de torso recto de Uncharted 4 para mantener el equilibrio encima de palos y cornisas. También se ajustó el anclaje al recoger o transportar objetos.
+- **Sigilo.** Se trasladó a El legado perdido el ajuste de Uncharted 4 para agacharse en hierba alta. La postura visual al salir del coche se gestiona por separado del estado de sigilo.
+- **Pistola zurda.** Se revisaron la posición del arma en la mano izquierda y la transición al agarre con las dos manos en El legado perdido.
+- **Pausa.** Los carteles originales conservan su diseño y muestran el texto en español. Las guías de gestos aparecen encima cuando se activa la opción experimental.
+
+El paquete del lanzador pasó la verificación para ambas campañas. El centrado al volante y la detección en hierba alta en El legado perdido quedan pendientes de confirmar en el visor. Durante la revisión de rendimiento con Pimax y OFXR, OFXR gestionó la interpolación de fotogramas.
+
 ### Guías visuales
 
 [Escalada y desplazamiento (PNG)](assets/guides/climbing-es.png) · [Conducción, combate e interacción (PNG)](assets/guides/driving-combat-es.png)
@@ -51,6 +61,16 @@ Thanks to **CactusVRStudios** and the upstream contributors for creating KHARVOX
 - One- or two-handed motion steering with a headset indicator and stick fallback.
 - Left-handed play with standard sticks, sidearm holster, quick weapon switching, two-handed grip fixes and free ledge aiming with automatic sidearm reload.
 - Head and body alignment, crouched tall-grass concealment, interaction prompts and stereoscopic cinematics on Pimax.
+
+### What’s new since Shaak4 1.3
+
+- **Driving.** The view centers toward the wheel when you sit down, then you can look around freely. Motion steering is less sensitive and uses a reference intended to prevent steering from reversing when you turn physically. Stick steering remains available.
+- **Head and torso in The Lost Legacy.** Adjusted vehicle exit, the transition to aiming, and the body response when looking down. Applied Uncharted 4’s upright torso pose when balancing on top of beams and ledges. Also adjusted the head anchor when picking up or carrying objects.
+- **Stealth.** Ported the Uncharted 4 tall-grass crouch adjustment to The Lost Legacy. The visual pose on vehicle exit is handled separately from the stealth state.
+- **Left-handed pistol.** Reviewed the pistol position in the left hand and the transition to a two-handed grip in The Lost Legacy.
+- **Pause screen.** The original control cards preserve their layout and show Spanish text. Gesture guides appear above them when experimental gestures are enabled.
+
+The launcher package passed verification for both campaigns. Wheel recentering and tall-grass detection in The Lost Legacy still need in-headset confirmation. OFXR handled frame interpolation during the performance check with Pimax and OFXR.
 
 ### Visual guides
 
